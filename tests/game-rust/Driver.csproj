@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="0Harmony" HintPath="$(HarmonyFile)" Private="false" />
+    <Reference Include="Stardew Valley" HintPath="$(GameFiles)/Stardew Valley.dll" Private="false" />
+    <Reference Include="StardewValley.GameData" HintPath="$(GameFiles)/StardewValley.GameData.dll" Private="false" />
+    <Reference Include="MonoGame.Framework" HintPath="$(GameFiles)/MonoGame.Framework.dll" Private="false" />
+    <Reference Include="xTile" HintPath="$(GameFiles)/xTile.dll" Private="false" />
+  </ItemGroup>
+</Project>

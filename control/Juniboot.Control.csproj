@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../bridge/Juniboot.Bridge.csproj" />
+    <PackageReference Include="Lib.Harmony" Version="2.4.2" />
+    <Reference Include="Stardew Valley" HintPath="$(JUNIBOOT_GAME_DIR)/Stardew Valley.dll" Private="false" />
+    <Reference Include="MonoGame.Framework" HintPath="$(JUNIBOOT_GAME_DIR)/MonoGame.Framework.dll" Private="false" />
+    <Reference Include="StardewValley.GameData" HintPath="$(JUNIBOOT_GAME_DIR)/StardewValley.GameData.dll" Private="false" />
+    <Reference Include="xTile" HintPath="$(JUNIBOOT_GAME_DIR)/xTile.dll" Private="false" />
+  </ItemGroup>
+</Project>

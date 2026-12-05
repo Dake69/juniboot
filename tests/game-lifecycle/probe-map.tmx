@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<map version="1.10" orientation="orthogonal" width="16" height="16" tilewidth="16" tileheight="16">
+  <properties>
+    <property name="Outdoors" value="T"/>
+  </properties>
+  <tileset firstgid="1" name="outdoors" tilewidth="16" tileheight="16" tilecount="1975" columns="25">
+    <image source="spring_outdoorsTileSheet.png" width="400" height="1264"/>
+  </tileset>
+  <layer name="Back" width="16" height="16">
+    <data encoding="base64" compression="zlib">eJxjZGBgYBzFo3gUj0gMAAYeAQE=</data>
+  </layer>
+  <layer name="Buildings" width="16" height="16">
+    <data encoding="base64" compression="zlib">eJxjYBgFo2AUjFQAAAQAAAE=</data>
+  </layer>
+  <layer name="Front" width="16" height="16">
+    <data encoding="base64" compression="zlib">eJxjYBgFo2AUjFQAAAQAAAE=</data>
+  </layer>
+</map>

@@ -1,0 +1,7 @@
+{
+  "enabled": "Continuous days are on.",
+  "disabled": "Continuous days are off.",
+  "pending": "This night continues until dawn. The original bedtime returns tomorrow.",
+  "unavailable": "Continuous days are available on a single-player farm.",
+  "toggle": "Play through the night"
+}

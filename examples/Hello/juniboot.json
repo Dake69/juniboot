@@ -1,0 +1,7 @@
+{
+  "id": "Juniboot.Hello",
+  "name": "Hello",
+  "version": "0.1.0",
+  "entryDll": "Hello.dll",
+  "entryType": "Juniboot.Examples.Hello.Entry"
+}

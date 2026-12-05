@@ -1,0 +1,8 @@
+{
+  "Name": "Expanded Smoke Probe",
+  "Author": "Juniboot",
+  "Version": "1.0.0",
+  "UniqueID": "Juniboot.ExpandedProbe",
+  "EntryDll": "Expanded.dll",
+  "Dependencies": [{"UniqueID":"FlashShifter.StardewValleyExpandedCP","IsRequired":true}]
+}

@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../bridge/Juniboot.Bridge.csproj" Private="false" />
+    <None Update="juniboot.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

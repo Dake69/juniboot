@@ -1,0 +1,7 @@
+{
+  "id": "juniboot.round-the-clock",
+  "name": "Round the Clock",
+  "description": "Play through the entire night and start the next day on location.",
+  "template": "starter",
+  "abi": 2
+}

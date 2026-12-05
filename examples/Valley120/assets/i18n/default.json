@@ -1,0 +1,6 @@
+{
+  "toggle": "120 FPS rendering",
+  "rate": "{draws} FPS, {updates} updates/s (limit {target})",
+  "waiting": "Measuring frame rate…",
+  "off": "120 FPS is off. Change it in F8."
+}

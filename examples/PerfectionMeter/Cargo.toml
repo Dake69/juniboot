@@ -1,0 +1,11 @@
+[package]
+name = "juniboot_perfection_meter"
+version = "0.1.1"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+juniboot_sdk = { path = "../../sdk/rust" }

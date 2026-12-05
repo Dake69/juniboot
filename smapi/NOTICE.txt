@@ -1,0 +1,12 @@
+Juniboot includes the unmodified SMAPI 4.5.2 runtime built by the SMAPI project.
+SMAPI is maintained by Pathoschild and contributors under GNU LGPL version 3.
+
+Release and original installer:
+https://github.com/Pathoschild/SMAPI/releases/tag/4.5.2
+
+Corresponding source and build scripts:
+https://github.com/Pathoschild/SMAPI/tree/4.5.2
+https://github.com/Pathoschild/SMAPI/archive/refs/tags/4.5.2.tar.gz
+
+License texts: COPYING.LESSER and COPYING.
+See the upstream source and package metadata for the licenses of its dependencies.

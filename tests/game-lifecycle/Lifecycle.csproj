@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="StardewModdingAPI" HintPath="$(LifecycleApi)" Private="false" />
+    <Reference Include="SMAPI.Toolkit.CoreInterfaces" HintPath="$([System.IO.Path]::GetDirectoryName('$(LifecycleApi)'))/smapi-internal/SMAPI.Toolkit.CoreInterfaces.dll" Private="false" />
+    <Reference Include="Stardew Valley" HintPath="$(LifecycleGameDir)/Stardew Valley.dll" Private="false" />
+    <Reference Include="MonoGame.Framework" HintPath="$(LifecycleGameDir)/MonoGame.Framework.dll" Private="false" />
+    <Reference Include="xTile" HintPath="$(LifecycleGameDir)/xTile.dll" Private="false" />
+    <None Update="probe-assets.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="probe-map.tmx" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

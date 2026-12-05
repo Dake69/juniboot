@@ -1,0 +1,7 @@
+{
+  "id": "juniboot.perfection-meter",
+  "name": "Perfection Meter",
+  "description": "A game HUD meter for the real farm perfection score, with a category breakdown.",
+  "template": "starter",
+  "abi": 2
+}

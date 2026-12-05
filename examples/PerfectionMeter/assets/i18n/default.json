@@ -1,0 +1,17 @@
+{
+  "label": "Perfection",
+  "toggle": "Show perfection meter",
+  "base": "Tracker score before waivers",
+  "waivers": "Waivers",
+  "shipped": "Shipping",
+  "obelisks": "Obelisks",
+  "gold_clock": "Gold Clock",
+  "monster_slayer": "Monster Slayer",
+  "friendship": "Friendship",
+  "skills": "Skills",
+  "stardrops": "Stardrops",
+  "cooking": "Cooking",
+  "crafting": "Crafting",
+  "fish": "Fishing",
+  "walnuts": "Walnuts"
+}

@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="StardewModdingAPI" HintPath="$(ExpandedApi)" Private="false" />
+    <Reference Include="SMAPI.Toolkit.CoreInterfaces" HintPath="$([System.IO.Path]::GetDirectoryName('$(ExpandedApi)'))/smapi-internal/SMAPI.Toolkit.CoreInterfaces.dll" Private="false" />
+    <Reference Include="Stardew Valley" HintPath="$(ExpandedGameDir)/Stardew Valley.dll" Private="false" />
+    <Reference Include="StardewValley.GameData" HintPath="$(ExpandedGameDir)/StardewValley.GameData.dll" Private="false" />
+    <Reference Include="MonoGame.Framework" HintPath="$(ExpandedGameDir)/MonoGame.Framework.dll" Private="false" />
+    <Reference Include="xTile" HintPath="$(ExpandedGameDir)/xTile.dll" Private="false" />
+  </ItemGroup>
+</Project>

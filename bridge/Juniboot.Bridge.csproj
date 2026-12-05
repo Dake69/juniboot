@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Juniboot.Control" />
+    <InternalsVisibleTo Include="ContentPatcher" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" GeneratePathProperty="true" />
+    <EmbeddedResource Include="$(PkgNewtonsoft_Json)/lib/net6.0/Newtonsoft.Json.dll" LogicalName="Juniboot.Json" />
+    <EmbeddedResource Include="Newtonsoft.LICENSE" LogicalName="Juniboot.Json.License" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(JUNIBOOT_GAME_DIR)' != ''">
+    <IntermediateOutputPath>obj/game/$(Configuration)/</IntermediateOutputPath>
+    <OutputPath>bin/game/$(Configuration)/</OutputPath>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(JUNIBOOT_GAME_DIR)' != ''">
+    <Reference Include="Stardew Valley" HintPath="$(JUNIBOOT_GAME_DIR)/Stardew Valley.dll" Private="false" />
+    <Reference Include="StardewValley.GameData" HintPath="$(JUNIBOOT_GAME_DIR)/StardewValley.GameData.dll" Private="false" />
+    <Reference Include="xTile" HintPath="$(JUNIBOOT_GAME_DIR)/xTile.dll" Private="false" />
+    <Reference Include="MonoGame.Framework" HintPath="$(JUNIBOOT_GAME_DIR)/MonoGame.Framework.dll" Private="false" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(JUNIBOOT_GAME_DIR)' == ''">
+    <Compile Remove="CompatibilityWorldEvents.cs;CompatibilityTranslations.cs;CompatibilityDate.cs;CompatibilityAssetTypes.cs;CompatibilityInput.cs" />
+  </ItemGroup>
+</Project>

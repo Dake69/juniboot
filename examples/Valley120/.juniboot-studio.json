@@ -1,0 +1,7 @@
+{
+  "id": "juniboot.valley-120",
+  "name": "Valley 120",
+  "description": "Render up to 120 frames per second with the original simulation rate.",
+  "template": "starter",
+  "abi": 2
+}

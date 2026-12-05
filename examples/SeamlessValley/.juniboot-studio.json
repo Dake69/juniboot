@@ -1,0 +1,7 @@
+{
+  "id": "juniboot.seamless-valley",
+  "name": "Seamless Valley",
+  "description": "Walk between connected outdoor maps with a continuous camera and no fade.",
+  "template": "starter",
+  "abi": 2
+}
