@@ -1,0 +1,6 @@
+<Project>
+  <PropertyGroup Condition="'$(EnableSourceControlManagerQueries)' == ''">
+    <!-- The SDK Git task does not parse SHA-256 repository metadata. -->
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+  </PropertyGroup>
+</Project>

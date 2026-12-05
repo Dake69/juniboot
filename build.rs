@@ -25,6 +25,7 @@ mod desktop {
 
     pub fn build() {
         for path in [
+            "Directory.Build.props",
             "bridge/Juniboot.Bridge.csproj",
             "bridge/StartupHook.cs",
             "bridge/RuntimeDiagnostics.cs",
