@@ -11,6 +11,8 @@ public static class Driver
 
     public static void Initialize()
     {
+        if (Environment.GetEnvironmentVariable("JUNIBOOT_NEXUS_API_KEY") != null)
+            throw new InvalidOperationException("The game inherited the launcher's Nexus API key.");
         reload = Environment.GetEnvironmentVariable("JUNIBOOT_RUST_RELOAD") == "1";
         new Harmony("juniboot.rust.test").Patch(AccessTools.DeclaredMethod(typeof(GameRunner), "Update", new[] { typeof(GameTime) }),
             postfix: new HarmonyMethod(typeof(Driver), nameof(Update)));

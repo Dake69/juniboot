@@ -1,6 +1,6 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -8,11 +8,42 @@ use uuid::Uuid;
 use zip::write::SimpleFileOptions;
 
 use super::catalog::{Catalog, EditProfile, InstalledMod, NexusSource, Profile, Runtime};
+use crate::mods::manifest_bytes;
 
 const PACK_MANIFEST: &str = "juniboot-pack.json";
 const MAX_ENTRIES: usize = 50_000;
 pub(super) const MAX_ARCHIVE_SIZE: u64 = 4 * 1024 * 1024 * 1024;
-const MAX_MANIFEST_SIZE: u64 = 1024 * 1024;
+
+pub(super) struct ArchiveBudget {
+    bytes: u64,
+    entries: usize,
+}
+
+impl ArchiveBudget {
+    pub(super) fn collection() -> Self {
+        Self {
+            bytes: 8 * MAX_ARCHIVE_SIZE,
+            entries: 10 * MAX_ENTRIES,
+        }
+    }
+
+    fn single() -> Self {
+        Self {
+            bytes: MAX_ARCHIVE_SIZE,
+            entries: MAX_ENTRIES,
+        }
+    }
+
+    fn charge(&mut self, bytes: u64, entries: usize) -> Result<()> {
+        ensure!(
+            bytes <= self.bytes && entries <= self.entries,
+            "The extracted archives exceed the import limit"
+        );
+        self.bytes -= bytes;
+        self.entries -= entries;
+        Ok(())
+    }
+}
 
 #[derive(Serialize, Deserialize)]
 struct PackManifest {
@@ -54,14 +85,23 @@ pub struct ImportSource {
 }
 
 impl ImportSource {
-    pub(super) fn with_nexus(mut self, source: NexusSource) -> Self {
+    pub(super) fn with_nexus(mut self, source: NexusSource) -> Result<Self> {
+        ensure!(
+            !self.items.is_empty(),
+            "The Nexus file contains no mod packages"
+        );
+        self.manifest = None;
         for (_, item) in &mut self.items {
             item.nexus = Some(source.clone());
         }
-        self
+        Ok(self)
     }
 
     pub fn read(path: &Path) -> Result<Self> {
+        Self::read_with_budget(path, &mut ArchiveBudget::single())
+    }
+
+    pub(super) fn read_with_budget(path: &Path, budget: &mut ArchiveBudget) -> Result<Self> {
         let path = path.canonicalize().context("Opening the mod source")?;
         let label = path
             .file_stem()
@@ -76,8 +116,10 @@ impl ImportSource {
                 .tempdir()?;
             let extension = path.extension().and_then(|value| value.to_str());
             match extension.map(str::to_ascii_lowercase).as_deref() {
-                Some("zip") => extract_zip(&path, directory.path())?,
-                Some("7z") => extract_7z(&path, directory.path())?,
+                Some("zip") => {
+                    unpack_zip_with_budget(File::open(&path)?, directory.path(), |_| true, budget)?
+                }
+                Some("7z") => extract_7z(&path, directory.path(), budget)?,
                 _ => bail!("Choose a folder, ZIP or 7z archive"),
             }
             Some(directory)
@@ -534,21 +576,6 @@ fn read_mod_manifest<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
         .with_context(|| format!("Reading {}", path.display()))
 }
 
-fn manifest_bytes(path: &Path) -> Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    File::open(path)?
-        .take(MAX_MANIFEST_SIZE + 1)
-        .read_to_end(&mut bytes)?;
-    ensure!(
-        bytes.len() as u64 <= MAX_MANIFEST_SIZE,
-        "The manifest exceeds the size limit"
-    );
-    if bytes.starts_with(b"\xef\xbb\xbf") {
-        bytes.drain(..3);
-    }
-    Ok(bytes)
-}
-
 fn ignored(name: &std::ffi::OsStr) -> bool {
     let name = name.to_string_lossy();
     name.starts_with('.') || name == "__MACOSX"
@@ -603,11 +630,7 @@ fn copy_tree(source: &Path, target: &Path) -> Result<()> {
     Ok(())
 }
 
-fn extract_zip(source: &Path, destination: &Path) -> Result<()> {
-    unpack_zip(File::open(source)?, destination, |_| true)
-}
-
-fn extract_7z(source: &Path, destination: &Path) -> Result<()> {
+fn extract_7z(source: &Path, destination: &Path, budget: &mut ArchiveBudget) -> Result<()> {
     let mut archive = sevenz_rust2::ArchiveReader::new_with_memory_limit(
         File::open(source)?,
         sevenz_rust2::Password::empty(),
@@ -622,7 +645,7 @@ fn extract_7z(source: &Path, destination: &Path) -> Result<()> {
     );
     let mut size = 0u64;
     for entry in entries {
-        sevenz_path(entry.name())?;
+        archive_path(entry.name(), entry.is_directory())?;
         let attributes = entry.windows_attributes();
         ensure!(
             !entry.is_anti_item()
@@ -633,10 +656,13 @@ fn extract_7z(source: &Path, destination: &Path) -> Result<()> {
         size = size.saturating_add(entry.size());
         ensure!(size <= MAX_ARCHIVE_SIZE, "The extracted 7z exceeds 4 GB");
     }
+    budget.charge(size, entries.len())?;
     archive
         .for_each_entries(|entry, input| {
-            let relative = sevenz_path(entry.name())?;
-            if !relative.components().any(|part| ignored(part.as_os_str())) {
+            let relative = archive_path(entry.name(), entry.is_directory())?;
+            if !relative.as_os_str().is_empty()
+                && !relative.components().any(|part| ignored(part.as_os_str()))
+            {
                 write_entry(
                     &destination.join(relative),
                     entry.is_directory(),
@@ -649,19 +675,55 @@ fn extract_7z(source: &Path, destination: &Path) -> Result<()> {
         .context("Extracting the 7z archive")
 }
 
-fn sevenz_path(name: &str) -> io::Result<PathBuf> {
-    let path = PathBuf::from(name.replace('\\', "/"));
-    if name.is_empty()
-        || name.contains(':')
-        || !path
-            .components()
-            .all(|part| matches!(part, Component::Normal(_)))
-    {
-        return Err(io::Error::other(
-            "The 7z path points outside the extraction folder",
-        ));
+fn archive_path(name: &str, directory: bool) -> io::Result<PathBuf> {
+    let invalid = || {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Invalid path inside the archive",
+        )
+    };
+    if name.is_empty() || name.starts_with(['/', '\\']) {
+        return Err(invalid());
     }
-    Ok(path)
+    let mut relative = PathBuf::new();
+    for (depth, part) in name
+        .split(['/', '\\'])
+        .filter(|part| !matches!(*part, "" | "."))
+        .enumerate()
+    {
+        let stem = part
+            .split('.')
+            .next()
+            .unwrap_or(part)
+            .trim_end()
+            .to_ascii_uppercase();
+        let reserved = matches!(
+            stem.as_str(),
+            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+        ) || stem
+            .strip_prefix("COM")
+            .or_else(|| stem.strip_prefix("LPT"))
+            .is_some_and(|suffix| {
+                matches!(
+                    suffix,
+                    "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                )
+            });
+        if depth >= 64
+            || part.ends_with(['.', ' '])
+            || reserved
+            || part
+                .chars()
+                .any(|c| c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*'))
+        {
+            return Err(invalid());
+        }
+        relative.push(part);
+    }
+    if relative.as_os_str().is_empty() && !directory {
+        return Err(invalid());
+    }
+    Ok(relative)
 }
 
 pub(super) fn unpack_zip(
@@ -669,25 +731,37 @@ pub(super) fn unpack_zip(
     destination: &Path,
     include: impl Fn(&Path) -> bool,
 ) -> Result<()> {
+    unpack_zip_with_budget(source, destination, include, &mut ArchiveBudget::single())
+}
+
+fn unpack_zip_with_budget(
+    source: impl Read + Seek,
+    destination: &Path,
+    include: impl Fn(&Path) -> bool,
+    budget: &mut ArchiveBudget,
+) -> Result<()> {
     let mut archive = zip::ZipArchive::new(source).context("Reading the ZIP archive")?;
     ensure!(
         archive.len() <= MAX_ENTRIES,
         "The ZIP archive contains too many files"
     );
+    budget.charge(0, archive.len())?;
     let mut size = 0u64;
     for index in 0..archive.len() {
         let entry = archive.by_index(index)?;
-        let relative = entry
-            .enclosed_name()
-            .context("The ZIP path points outside the extraction folder")?;
+        let relative = archive_path(&entry.name()?, entry.is_dir())?;
         if entry.is_symlink() {
             bail!("The ZIP archive contains a symbolic link");
         }
-        if relative.components().any(|part| ignored(part.as_os_str())) || !include(&relative) {
+        if relative.as_os_str().is_empty()
+            || relative.components().any(|part| ignored(part.as_os_str()))
+            || !include(&relative)
+        {
             continue;
         }
         size = size.saturating_add(entry.size());
         ensure!(size <= MAX_ARCHIVE_SIZE, "The extracted ZIP exceeds 4 GB");
+        budget.charge(entry.size(), 0)?;
         write_entry(
             &destination.join(relative),
             entry.is_dir(),
@@ -835,7 +909,7 @@ mod tests {
                 file_id: Some(110),
                 version: Some("1.10.0".into()),
                 main: Some(true),
-            })
+            })?
             .install_with(root.path(), &mut catalog, false, |catalog, imported| {
                 apply_nexus_update(
                     root.path(),
@@ -927,7 +1001,73 @@ mod tests {
             .unwrap();
         writer.write_all(b"unexpected data").unwrap();
         writer.finish().unwrap();
-        assert!(extract_zip(&archive, &destination).is_err());
+        assert!(unpack_zip(File::open(&archive).unwrap(), &destination, |_| true).is_err());
         assert!(!lab.path().join("escaped.txt").exists());
+    }
+
+    #[test]
+    fn archive_paths_are_consistent_across_platforms() -> Result<()> {
+        assert_eq!(
+            archive_path("./mods\\Hello/manifest.json", false)?,
+            Path::new("mods").join("Hello/manifest.json")
+        );
+        for invalid in [
+            "/mods",
+            "C:/mods",
+            "mods/NUL.txt",
+            "mods/file:stream",
+            "mods/name. ",
+        ] {
+            assert!(archive_path(invalid, false).is_err(), "{invalid}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn archive_budget_is_shared_across_files_in_a_collection() -> Result<()> {
+        use std::io::{Cursor, Write};
+
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        writer.start_file("file.txt", SimpleFileOptions::default())?;
+        writer.write_all(b"test")?;
+        let archive = writer.finish()?.into_inner();
+        let first = tempfile::tempdir()?;
+        let second = tempfile::tempdir()?;
+        let mut budget = ArchiveBudget {
+            bytes: 7,
+            entries: 2,
+        };
+        unpack_zip_with_budget(Cursor::new(&archive), first.path(), |_| true, &mut budget)?;
+        assert!(
+            unpack_zip_with_budget(Cursor::new(&archive), second.path(), |_| true, &mut budget)
+                .is_err()
+        );
+        assert!(!second.path().join("file.txt").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn a_single_nexus_file_cannot_select_an_embedded_modpack() -> Result<()> {
+        let files = tempfile::tempdir()?;
+        sample_mod(files.path());
+        fs::write(
+            files.path().join(PACK_MANIFEST),
+            r#"{"schema":1,"name":"Example pack","description":"","runtime":"juniboot"}"#,
+        )?;
+        let library = tempfile::tempdir()?;
+        let mut catalog = Catalog::default();
+        let active = catalog.active;
+        let source = ImportSource::read(files.path())?.with_nexus(NexusSource {
+            mod_id: 7,
+            file_id: Some(11),
+            version: None,
+            main: None,
+        })?;
+        let (added, profile) = source.install(library.path(), &mut catalog, false)?;
+        assert_eq!(added, 1);
+        assert!(profile.is_none());
+        assert_eq!(catalog.active, active);
+        assert_eq!(catalog.profiles.len(), 1);
+        Ok(())
     }
 }

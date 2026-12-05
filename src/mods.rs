@@ -3,7 +3,8 @@ mod diagnostic;
 mod resolve;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -14,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use diagnostic::Diagnostic;
 
 pub(crate) const MANIFEST: &str = "juniboot.json";
+const MAX_MANIFEST_SIZE: u64 = 1024 * 1024;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -279,10 +281,27 @@ fn discover(
     Ok(mods)
 }
 
+pub(crate) fn manifest_bytes(path: &Path) -> Result<Vec<u8>> {
+    ensure!(
+        path.symlink_metadata()?.is_file(),
+        "expected a regular manifest file"
+    );
+    let mut bytes = Vec::new();
+    File::open(path)?
+        .take(MAX_MANIFEST_SIZE + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() as u64 <= MAX_MANIFEST_SIZE,
+        "manifest exceeds 1 MiB"
+    );
+    if bytes.starts_with(b"\xef\xbb\xbf") {
+        bytes.drain(..3);
+    }
+    Ok(bytes)
+}
+
 fn read_mod(directory: &Path, path: &Path) -> Result<Mod> {
-    let bytes = fs::read(path)?;
-    let mut manifest: Manifest =
-        serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))?;
+    let mut manifest: Manifest = serde_json::from_slice(&manifest_bytes(path)?)?;
     ensure!(valid_id(&manifest.id), "invalid mod ID {:?}", manifest.id);
     if let Some(owner) = &manifest.content_pack_for {
         ensure!(

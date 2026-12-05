@@ -2,7 +2,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::thread;
 use std::time::{Duration, SystemTime};
 
@@ -98,7 +97,7 @@ pub(crate) fn run(args: DevArgs) -> Result<i32> {
         .tempdir_in(&workspace)?;
     let queue_path = queue.path().canonicalize()?;
     let executable = std::env::current_exe()?;
-    let mut launch = Command::new(executable);
+    let mut launch = launch::child_command(executable);
     launch
         .arg("run")
         .arg("--game-dir")

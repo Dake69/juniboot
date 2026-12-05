@@ -334,7 +334,7 @@ fn cargo(project: &Path) -> Command {
         .map(PathBuf::from)
         .or_else(|| from_home.filter(|path| path.is_file()))
         .unwrap_or_else(|| PathBuf::from("cargo"));
-    let mut command = Command::new(executable);
+    let mut command = crate::launch::child_command(executable);
     command
         .current_dir(project)
         .env("CARGO_TARGET_DIR", project.join("target"))

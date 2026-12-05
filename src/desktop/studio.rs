@@ -1,6 +1,6 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
@@ -208,7 +208,7 @@ fn start(
     ready: Option<&Path>,
 ) -> Result<std::process::Child> {
     std::fs::create_dir_all(profile)?;
-    let mut command = Command::new(std::env::current_exe()?);
+    let mut command = crate::launch::child_command(std::env::current_exe()?);
     command
         .arg("run")
         .arg("--game-dir")

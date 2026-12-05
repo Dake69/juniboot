@@ -2,7 +2,6 @@ use std::borrow::Cow;
 use std::fs;
 use std::io::{BufWriter, Write};
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
 use std::time::{Instant, UNIX_EPOCH};
 
 use anyhow::{Context, Result, ensure};
@@ -91,7 +90,7 @@ pub(crate) fn validate_package_json(
     fs::write(stage.path().join(TOOL_NAMES[2]), &tools.0[2])?;
     let arguments = stage.path().join("files.json");
     write_json(&arguments, &paths)?;
-    let status = Command::new(snapshot.join(launch::GAME_EXE))
+    let status = launch::child_command(snapshot.join(launch::GAME_EXE))
         .current_dir(snapshot)
         .env_remove("DOTNET_STARTUP_HOOKS")
         .arg("--validate-json")
@@ -550,7 +549,7 @@ pub(crate) fn game_files(
 }
 
 pub(crate) fn sign_mac_bundle(bundle: &Path) -> Result<()> {
-    let status = Command::new("codesign")
+    let status = launch::child_command("codesign")
         .args(["--deep", "--force", "--sign", "-", "--timestamp=none"])
         .arg(bundle)
         .status()
@@ -569,7 +568,7 @@ fn write_app_entry(game: &Path) -> Result<()> {
         b"#!/bin/sh\ncd \"$(dirname \"$0\")\" || exit 1\nexec './Stardew Valley' \"$@\"\n",
     )?;
     fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755))?;
-    let status = Command::new("plutil")
+    let status = launch::child_command("plutil")
         .args([
             "-replace",
             "CFBundleExecutable",
@@ -724,7 +723,7 @@ fn bake_managed(inputs: &Inputs, game: &Path, stage: &Path, tools: &Toolchain) -
     // The copied apphost supplies the matching .NET runtime, including on Apple Silicon with Rosetta.
     fs::rename(game.join(BASE), &base)?;
     fs::copy(&tools_paths[0], game.join(BASE))?;
-    let status = Command::new(game.join(launch::GAME_EXE))
+    let status = launch::child_command(game.join(launch::GAME_EXE))
         .current_dir(game)
         .env_remove("DOTNET_STARTUP_HOOKS")
         .arg(&arguments)

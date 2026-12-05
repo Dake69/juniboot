@@ -34,6 +34,25 @@ fn scan(root: &Path) -> (String, String) {
 }
 
 #[test]
+fn rejects_oversized_native_manifests_and_keeps_scanning() {
+    let root = tempfile::tempdir().unwrap();
+    package(root.path(), "normal", "Example.Normal", json!([]));
+    let oversized = root.path().join("oversized");
+    fs::create_dir(&oversized).unwrap();
+    fs::File::create(oversized.join("juniboot.json"))
+        .unwrap()
+        .set_len(1024 * 1024 + 1)
+        .unwrap();
+
+    let (packages, diagnostics) = scan(root.path());
+    assert!(packages.contains("Example.Normal"));
+    assert!(
+        diagnostics.contains("manifest exceeds 1 MiB"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn compatible_mods_order_present_optional_dependencies_without_creating_cycles() {
     let root = tempfile::tempdir().unwrap();
     for (id, dependencies) in [

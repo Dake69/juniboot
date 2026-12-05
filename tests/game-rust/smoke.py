@@ -67,7 +67,8 @@ def prepare(args, root):
 def play(args, root, reload):
     profile = root / "profile"
     log = root / ("reload.log" if reload else "create.log")
-    env = {**os.environ, "JUNIBOOT_RUST_PROFILE": str(profile), "JUNIBOOT_RUST_RELOAD": "1" if reload else "0"}
+    env = {**os.environ, "JUNIBOOT_RUST_PROFILE": str(profile), "JUNIBOOT_RUST_RELOAD": "1" if reload else "0",
+           "JUNIBOOT_NEXUS_API_KEY": "unused-smoke-test-value"}
     command = [args.juniboot, "run", "--game-dir", args.game, "--mods-dir", root / "mods",
                "--profile-dir", profile, "--bake-cache", root / "cache",
                "--control-settings", root / "settings.json"]

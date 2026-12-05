@@ -10,6 +10,18 @@ namespace Juniboot
     {
         internal static JsonSerializerSettings Settings { get; } = CreateSettings();
 
+        internal static object? ReadFile(string path, Type type)
+        {
+            using var stream = File.OpenRead(path);
+            if (stream.Length > 64L * 1024 * 1024)
+                throw new InvalidDataException($"JSON file exceeds 64 MiB: '{path}'.");
+            using var text = new StreamReader(stream);
+            using var reader = new JsonTextReader(text) { MaxDepth = 128 };
+            var serializer = JsonSerializer.Create(Settings);
+            serializer.CheckAdditionalContent = true;
+            return serializer.Deserialize(reader, type);
+        }
+
         private static JsonSerializerSettings CreateSettings()
         {
             var settings = JsonHelper.CreateDefaultSettings();

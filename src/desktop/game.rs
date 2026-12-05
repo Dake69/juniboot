@@ -1,7 +1,7 @@
 use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 
 use anyhow::{Context, Result};
 use serde::Serialize;
@@ -129,7 +129,7 @@ pub fn start(
         }
         command
     } else {
-        let mut command = Command::new(std::env::current_exe()?);
+        let mut command = crate::launch::child_command(std::env::current_exe()?);
         command.arg("run").arg("--game-dir").arg(install.path);
         if let Some(profile) = profile {
             let profile_root = root.join("profiles").join(profile.key.to_string());
@@ -148,14 +148,14 @@ pub fn start(
             if profile.runtime == Runtime::Compatible {
                 command.arg("--compatible-mods");
             }
-            if let Some(ready) = ready {
-                command.env(crate::launch::READY_ENV, ready);
-            }
             if profile.isolated {
                 command.arg("--profile-dir").arg(profile_root.join("saves"));
             }
         } else {
             command.arg("--vanilla");
+        }
+        if let Some(ready) = ready {
+            command.env(crate::launch::READY_ENV, ready);
         }
         command
     };

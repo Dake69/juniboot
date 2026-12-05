@@ -1,5 +1,14 @@
 # Developer tools and performance
 
+## Support and local event logs
+
+Open **Settings → Juniboot data → Open data folder**. To enable the Patreon button, add a `support.json` file there with a `patreonUrl` field containing your HTTPS Patreon page, then restart Juniboot. Keep this file in the launcher’s data folder so the link stays outside the source checkout.
+
+For release builds, set `JUNIBOOT_DEFAULT_PATREON_URL` to a public Patreon page before building the launcher. A `patreonUrl` in `support.json` takes precedence.
+
+- `mock_log_event` accepts launcher errors and support interactions. Juniboot also records launcher start, game launch, and game exit events in `logs/mock-events.jsonl`. Error records contain the operation or exit code.
+- `mock_submit_support` saves the category, reply email, and message to `logs/mock-support.jsonl` and returns a ticket ID and queue status. The event log contains the ID and category. Both commands keep local copies. See the [FastAPI support server](../support-server/README.md) to enable forwarding.
+
 ## Record a gameplay session
 
 Open **F8 → Developer tools → Performance capture**. Start recording, play the route you want to measure, then reopen the panel and select **Stop and export**. In the world, `/juniboot_profile start` and `/juniboot_profile stop` control the same capture. Set `JUNIBOOT_PROFILE_CAPTURE=1` to capture startup and export on normal process exit.

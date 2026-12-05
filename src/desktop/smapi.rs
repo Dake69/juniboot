@@ -26,7 +26,7 @@ pub(crate) fn command(
     log: &mut impl Write,
 ) -> Result<Command> {
     let game = prepare(root, original, log)?;
-    let mut command = Command::new(game.join(EXECUTABLE));
+    let mut command = launch::child_command(game.join(EXECUTABLE));
     command
         .current_dir(game)
         .env("SMAPI_MODS_PATH", mods)
@@ -167,6 +167,11 @@ mod tests {
         let launch = command(&root, &original, &mods, &mut log)?;
         let game = launch.get_current_dir().context("missing game directory")?;
         assert_eq!(launch.get_program(), game.join(EXECUTABLE));
+        assert!(
+            launch
+                .get_envs()
+                .any(|(key, value)| { key == crate::launch::NEXUS_API_KEY_ENV && value.is_none() })
+        );
         assert!(
             launch.get_envs().any(|(key, value)| {
                 key == "SMAPI_MODS_PATH" && value == Some(mods.as_os_str())

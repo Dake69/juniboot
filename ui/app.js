@@ -28,7 +28,24 @@ const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
 }[character]));
 
-const api = (command, args) => window.__TAURI__.core.invoke(command, args);
+function recordMockEvent(input) {
+  if (window.__TAURI__) void window.__TAURI__.core.invoke("mock_log_event", { input }).catch(() => {});
+}
+
+async function api(command, args) {
+  try {
+    return await window.__TAURI__.core.invoke(command, args);
+  } catch (error) {
+    recordMockEvent({ kind: "command_failed", command });
+    throw error;
+  }
+}
+
+window.addEventListener("error", (event) => {
+  if (event instanceof ErrorEvent) recordMockEvent({ kind: "frontend_error" });
+});
+window.addEventListener("unhandledrejection", () => recordMockEvent({ kind: "frontend_error" }));
+
 const root = document.querySelector("#app");
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const animations = new WeakMap();
@@ -45,6 +62,7 @@ const state = {
   data: null, page: "home", search: "", filter: "all", status: { phase: "idle" }, log: "",
   draft: null, pathDraft: null, confirm: null, busy: false, toast: null,
   listen: null, logTimer: null, logRequest: 0,
+  supportNotice: "startup",
 };
 const catalog = () => state.data.catalog;
 const active = () => catalog().profiles.find((item) => item.key === catalog().active);
@@ -118,6 +136,14 @@ function mount() {
             <button type="button" class="system-status" id="system-status" data-action="navigate" data-page="settings" aria-live="polite"></button>
             <button type="button" class="icon-button theme-toggle" id="theme-toggle" data-action="toggle-theme"></button>
           </div>
+          <div class="support-notice" id="support-notice" hidden>
+            <p id="support-message" role="status"></p>
+            <div class="actions">
+              ${button("Support on Patreon", "", "open-patreon", 'id="notice-patreon" hidden', "primary")}
+              ${button("Get support", "", "open-support", "", "quiet")}
+              ${iconButton("Dismiss support reminder", "close", "dismiss-support")}
+            </div>
+          </div>
         </header>
         <div class="content"></div>
       </main>
@@ -129,6 +155,7 @@ function mount() {
     <dialog id="nexus-files-dialog" aria-labelledby="nexus-files-heading"></dialog>
     <dialog id="nexus-account-dialog" aria-labelledby="nexus-account-heading"></dialog>
     <dialog id="nexus-ticket-dialog" aria-labelledby="nexus-ticket-heading"></dialog>
+    <dialog id="support-dialog" aria-labelledby="support-heading"></dialog>
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>`;
 }
 
@@ -157,6 +184,7 @@ function render() {
     }
   }
   syncStatus();
+  syncSupportNotice();
   syncAppearance();
 }
 
@@ -310,6 +338,13 @@ function settingsPage() {
       <div class="setting-title"><h2>Juniboot data</h2></div>
       <code class="filepath">${esc(state.data.dataDir)}</code>
       ${button("Open data folder", "folder", "open-directory", 'data-target="data"')}
+    </section>
+    <section class="panel settings-panel">
+      <div class="setting-title"><h2>Support</h2></div>
+      <div class="actions">
+        ${button("Get support", "", "open-support")}
+        ${state.data.patreonAvailable ? button("Support on Patreon", "", "open-patreon") : ""}
+      </div>
     </section>`;
 }
 
@@ -380,6 +415,50 @@ function toast(message, error = false) {
     if (dismiss) dismiss.finished.then(() => { node.hidden = true; }, () => {});
     else node.hidden = true;
   }, error ? 6500 : 3500);
+}
+
+function syncSupportNotice() {
+  const notice = document.querySelector("#support-notice");
+  if (!notice) return;
+  notice.hidden = !state.supportNotice;
+  if (notice.hidden) return;
+  const hasPatreon = Boolean(state.data?.patreonAvailable);
+  const message = hasPatreon ? "Help support Juniboot’s development." : "Need help with Juniboot?";
+  const text = `${state.supportNotice === "game" ? "Thanks for playing. " : ""}${message}`;
+  const label = notice.querySelector("#support-message");
+  if (label.textContent !== text) label.textContent = text;
+  notice.querySelector("#notice-patreon").hidden = !hasPatreon;
+}
+
+function showSupportNotice(reason) {
+  state.supportNotice = reason;
+  syncSupportNotice();
+}
+
+function openSupport() {
+  const dialog = document.querySelector("#support-dialog");
+  if (dialog.open) return;
+  dialog.innerHTML = `<form id="support-form">
+    <div class="dialog-head"><h2 id="support-heading">Get support</h2>${iconButton("Close", "close", "close-dialog")}</div>
+    <div class="dialog-body">
+      <p id="support-description">Your request is saved on this device.</p>
+      <label for="support-category">Category</label>
+      <select class="field" id="support-category" name="category">
+        <option value="launcher">Launcher</option><option value="game">Game</option>
+        <option value="mods">Mods or modpacks</option><option value="other">Other</option>
+      </select>
+      <label for="support-email">Reply email</label>
+      <input class="field" id="support-email" name="email" type="email" autocomplete="email" maxlength="254" required>
+      <label for="support-text">What happened?</label>
+      <textarea class="field" id="support-text" name="message" rows="4" required maxlength="2000" aria-describedby="support-description"></textarea>
+      ${state.data.remoteSupportAvailable ? '<label class="check-item"><input type="checkbox" name="forward"><span>Send the request and reply email to support via Telegram</span></label>' : ""}
+      <p class="dialog-error" role="alert" hidden></p>
+    </div>
+    <div class="dialog-actions">${button("Cancel", "", "close-dialog")}<button class="button primary" type="submit"><span>Save request</span></button></div>
+  </form>`;
+  showDialog(dialog);
+  dialog.querySelector("#support-category").focus();
+  recordMockEvent({ kind: "support_opened" });
 }
 
 function showDialog(dialog) {
@@ -514,6 +593,7 @@ function updateStatus(status) {
   state.status = status;
   syncStatus();
   if (status.phase === previous) return;
+  if (status.gameClosed) showSupportNotice("game");
   if (status.phase === "error") toast(status.message, true);
   if (state.page === "logs") void refreshLog().catch(() => {});
   scheduleLog();
@@ -584,6 +664,12 @@ async function importNexus(form) {
 
 const actions = {
   ...nexusActions,
+  "open-support": openSupport,
+  "open-patreon": () => api("open_patreon"),
+  "dismiss-support": () => {
+    root.querySelector("#theme-toggle")?.focus({ preventScroll: true });
+    showSupportNotice(null);
+  },
   "open-nexus": () => openNexusDialog(),
   "edit-profile": ({ key }) => openProfile(key),
   "confirm-mod": ({ key }) => openConfirm("mod", key),
@@ -811,6 +897,19 @@ root.addEventListener("change", (event) => {
 root.addEventListener("submit", (event) => {
   event.preventDefault();
   if (event.target.closest("dialog.closing")) return;
+  if (event.target.id === "support-form") {
+    const form = event.target;
+    void perform(async () => {
+      const fields = new FormData(form);
+      const forward = fields.has("forward");
+      const { id, queued } = await api("mock_submit_support", { input: {
+        category: fields.get("category"), email: fields.get("email"), message: fields.get("message"), forward,
+      } });
+      closeDialog(form.closest("dialog"));
+      const status = queued ? "Request saved and queued for delivery" : forward ? "Request saved locally. Delivery could not be queued." : "Request saved locally";
+      toast(`${status} (${id.slice(0, 8)})`, forward && !queued);
+    }, event.submitter, "Saving…");
+  }
   if (event.target.matches("#studio-create-form")) {
     void perform(() => studio.create(event.target), event.submitter, "Creating…");
   }
@@ -874,6 +973,7 @@ async function start() {
   root.innerHTML = '<div class="startup" role="status">Loading Juniboot…</div>';
   try {
     state.listen ??= await window.__TAURI__.event.listen("launch-status", ({ payload }) => updateStatus(payload));
+    state.listenSupport ??= await window.__TAURI__.event.listen("support-reminder", () => showSupportNotice("startup"));
     state.listenNexus ??= await window.__TAURI__.event.listen("nexus-link-ready", () => void checkNexusLink());
     state.listenNexusProgress ??= await window.__TAURI__.event.listen("nexus-file-progress", ({ payload }) => showNexusProgress(payload));
     const [status, data] = await Promise.all([api("launch_status"), api("snapshot")]);

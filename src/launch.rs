@@ -1,4 +1,5 @@
 use std::env;
+use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -17,6 +18,7 @@ const BRIDGE: &str = "Juniboot.Bridge.dll";
 const PLAN_ENV: &str = "JUNIBOOT_PLAN";
 const HOOKS_ENV: &str = "DOTNET_STARTUP_HOOKS";
 pub(crate) const READY_ENV: &str = "JUNIBOOT_LAUNCH_READY";
+pub(crate) const NEXUS_API_KEY_ENV: &str = "JUNIBOOT_NEXUS_API_KEY";
 #[cfg(windows)]
 const HOOK_SEPARATOR: char = ';';
 #[cfg(not(windows))]
@@ -35,6 +37,12 @@ struct StartupPlan<'a> {
     asset_bundle: Option<&'a Path>,
     #[serde(skip_serializing_if = "Option::is_none")]
     asset_errors: Option<&'a std::collections::BTreeMap<String, String>>,
+}
+
+pub(crate) fn child_command(program: impl AsRef<OsStr>) -> Command {
+    let mut command = Command::new(program);
+    command.env_remove(NEXUS_API_KEY_ENV);
+    command
 }
 
 pub fn run(args: RunArgs) -> Result<i32> {
@@ -76,7 +84,7 @@ pub fn run(args: RunArgs) -> Result<i32> {
     }
 
     let executable = game_dir.join(GAME_EXE);
-    let mut command = Command::new(&executable);
+    let mut command = child_command(&executable);
     command.current_dir(&game_dir).args(args.game_args);
     if let Some(directory) = &args.profile_dir {
         isolate_profile(&mut command, directory)?;
@@ -156,9 +164,12 @@ pub fn run(args: RunArgs) -> Result<i32> {
         Some((directory, receipt, plan))
     };
 
-    let status = command
-        .status()
+    let mut child = command
+        .env_remove(READY_ENV)
+        .spawn()
         .with_context(|| format!("launching {}", executable.display()))?;
+    signal_ready();
+    let status = child.wait().context("waiting for Stardew Valley")?;
 
     let bridge = match &startup {
         Some((_, receipt, _)) => report::Bridge::read(receipt),
@@ -194,7 +205,7 @@ fn run_baked(args: RunArgs, game: &Path, plan: Option<&mods::Plan>) -> Result<i3
         .prefix("juniboot-receipt-")
         .tempdir()?;
     let receipt = receipt_dir.path().canonicalize()?.join("completed");
-    let mut command = Command::new(game.join(GAME_EXE));
+    let mut command = child_command(game.join(GAME_EXE));
     command
         .current_dir(game)
         .args(args.game_args)
@@ -205,16 +216,11 @@ fn run_baked(args: RunArgs, game: &Path, plan: Option<&mods::Plan>) -> Result<i3
     if let Some(directory) = args.profile_dir {
         isolate_profile(&mut command, &directory)?;
     }
-    let ready = env::var_os(READY_ENV);
     let mut child = command
         .env_remove(READY_ENV)
         .spawn()
         .context("launching the baked Stardew game")?;
-    if let Some(ready) = ready
-        && let Err(error) = fs::write(ready, b"ready")
-    {
-        eprintln!("[Juniboot] Could not signal the game launch: {error}");
-    }
+    signal_ready();
     let status = child.wait().context("waiting for the baked Stardew game")?;
     let bridge = report::Bridge::read(&receipt);
     if let Some(path) = args.report {
@@ -222,6 +228,14 @@ fn run_baked(args: RunArgs, game: &Path, plan: Option<&mods::Plan>) -> Result<i3
             .with_context(|| format!("writing startup report {}", path.display()))?;
     }
     Ok(exit_code(status, &bridge))
+}
+
+fn signal_ready() {
+    if let Some(ready) = env::var_os(READY_ENV)
+        && let Err(error) = fs::write(ready, b"ready")
+    {
+        eprintln!("[Juniboot] Could not signal the game launch: {error}");
+    }
 }
 
 fn exit_code(status: std::process::ExitStatus, bridge: &report::Bridge) -> i32 {

@@ -131,6 +131,10 @@ main { min-width: 0; min-height: 0; overflow: auto; }
 }
 .page-title, .system-status { font-size: 13px; font-weight: 600; }
 .topbar-actions { display: flex; align-items: center; gap: 5px; }
+.support-notice { flex: 1 0 100%; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; padding-block: 4px; border-top: 1px solid var(--edge); }
+.support-notice p { font-size: 13px; }
+.support-notice .button, .support-notice .icon-button { min-height: 44px; }
+.support-notice .icon-button { min-width: 44px; }
 .theme-toggle { flex-shrink: 0; }
 .system-status {
   display: inline-flex;
@@ -302,13 +306,14 @@ dialog::backdrop { background: var(--veil); animation: veil-in 225ms var(--ease)
 dialog.closing::backdrop { animation: veil-out 155ms var(--ease) both; }
 @keyframes veil-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes veil-out { from { opacity: 1; } to { opacity: 0; } }
-#profile-form, #confirm-dialog[open] { display: flex; flex-direction: column; max-height: calc(100vh - 26px); }
+#profile-form, #confirm-dialog[open], #support-form { display: flex; flex-direction: column; max-height: calc(100vh - 26px); }
 .dialog-head, .dialog-actions { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 5px; padding: 8px 12px; }
 .dialog-head { border-bottom: 1px solid var(--edge); }
 .dialog-head h2 { font-size: 19px; letter-spacing: -.02em; }
 .dialog-body { min-height: 0; overflow: auto; padding: 12px 13px; }
 .dialog-body .field { display: block; width: 100%; margin-bottom: 8px; }
 .dialog-body textarea { resize: vertical; }
+#support-description { margin-bottom: 10px; color: var(--muted); }
 .dialog-body > label small { font-weight: 400; }
 .dialog-actions { justify-content: flex-end; flex-wrap: wrap; border-top: 1px solid var(--edge); }
 .checklist-title { display: flex; justify-content: space-between; font-weight: 650; margin: 4px 0 6px; }

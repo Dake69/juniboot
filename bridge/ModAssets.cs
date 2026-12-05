@@ -63,8 +63,8 @@ internal sealed partial class CompatibilitySession
 
     internal void RefreshRegisteredAssets()
     {
-        if (GameContent is { } content && HasAssetTargets)
-            content.InvalidateCache(asset => assetTargets.ContainsKey(asset.NameWithoutLocale.Name));
+        if (HasAssetTargets)
+            PackageAssets?.InvalidateBaseAssets(assetTargets.Keys);
     }
 
     private void AddRegisteredAssets(AssetRequest request)

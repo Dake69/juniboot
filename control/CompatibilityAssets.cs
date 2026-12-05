@@ -3,7 +3,6 @@ using System.Globalization;
 using System.IO.Compression;
 using System.Reflection;
 using System.Runtime.InteropServices;
-using Newtonsoft.Json;
 using HarmonyLib;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Content;
@@ -167,13 +166,12 @@ internal sealed class CompatibilityAssets : IGameContentHelper, IPackageAssetSer
         switch (Path.GetExtension(path).ToLowerInvariant())
         {
             case ".json":
-                return JsonConvert.DeserializeObject(File.ReadAllText(path), type, CompatibilityJson.Settings)
+                return CompatibilityJson.ReadFile(path, type)
                     ?? throw new InvalidDataException($"Empty asset: '{path}'.");
             case ".png" when type == typeof(IRawTextureData):
                 if (ReadPreparedTexture(asset) is { } raw)
                     return raw;
-                using (var stream = File.OpenRead(path))
-                using (var texture = Texture2D.FromStream(Game1.graphics.GraphicsDevice, stream))
+                using (var texture = LoadPng(path))
                 {
                     var pixels = new Color[checked(texture.Width * texture.Height)];
                     texture.GetData(pixels);
@@ -199,8 +197,7 @@ internal sealed class CompatibilityAssets : IGameContentHelper, IPackageAssetSer
                         throw;
                     }
                 }
-                using (var stream = File.OpenRead(path))
-                    return Texture2D.FromStream(Game1.graphics.GraphicsDevice, stream);
+                return LoadPng(path);
             case ".tmx" when type.IsAssignableFrom(typeof(Map)):
                 if (asset.Payload?.Prepared is { } developmentMap)
                     return BindMapTextures(asset, FormatManager.Instance.LoadMap(developmentMap));
@@ -218,6 +215,24 @@ internal sealed class CompatibilityAssets : IGameContentHelper, IPackageAssetSer
             default:
                 throw new ContentLoadException($"Unsupported package asset '{path}' for {type.Name}.");
         }
+    }
+
+    private static Texture2D LoadPng(string path)
+    {
+        using var stream = File.OpenRead(path);
+        if (stream.Length > 64L * 1024 * 1024)
+            throw new InvalidDataException($"PNG exceeds 64 MiB: '{path}'.");
+        Span<byte> header = stackalloc byte[24];
+        ReadFully(stream, header);
+        uint width = BinaryPrimitives.ReadUInt32BigEndian(header[16..20]);
+        uint height = BinaryPrimitives.ReadUInt32BigEndian(header[20..24]);
+        if (BinaryPrimitives.ReadUInt64BigEndian(header) != 0x89504E470D0A1A0A
+            || BinaryPrimitives.ReadUInt32BigEndian(header[8..12]) != 13
+            || BinaryPrimitives.ReadUInt32BigEndian(header[12..16]) != 0x49484452
+            || width == 0 || height == 0 || (ulong)width * height > 4096UL * 4096)
+            throw new InvalidDataException($"Invalid PNG header or dimensions: '{path}'.");
+        stream.Position = 0;
+        return Texture2D.FromStream(Game1.graphics.GraphicsDevice, stream);
     }
 
     private RawTexture? ReadPreparedTexture(PackageAsset asset)
@@ -260,16 +275,16 @@ internal sealed class CompatibilityAssets : IGameContentHelper, IPackageAssetSer
         if (compressed.ReadByte() != -1)
             throw new InvalidDataException($"Unexpected trailing texture data in '{file}'.");
         return new RawTexture(width, height, pixels);
+    }
 
-        static void ReadFully(Stream input, Span<byte> bytes)
+    private static void ReadFully(Stream input, Span<byte> bytes)
+    {
+        while (!bytes.IsEmpty)
         {
-            while (!bytes.IsEmpty)
-            {
-                int count = input.Read(bytes);
-                if (count == 0)
-                    throw new EndOfStreamException("Incomplete prepared texture.");
-                bytes = bytes[count..];
-            }
+            int count = input.Read(bytes);
+            if (count == 0)
+                throw new EndOfStreamException("Incomplete texture.");
+            bytes = bytes[count..];
         }
     }
 
@@ -382,6 +397,9 @@ internal sealed class CompatibilityAssets : IGameContentHelper, IPackageAssetSer
 
     public bool InvalidateCache(IAssetName assetName) => InvalidateAssets(new[] { assetName });
 
+    public void InvalidateBaseAssets(IEnumerable<string> names) =>
+        InvalidateAssets(names.Select(name => (IAssetName)new AssetName(name)).ToArray());
+
     public bool InvalidateCache<T>() where T : notnull => InvalidateCache(info => typeof(T).IsAssignableFrom(info.DataType));
 
     public bool InvalidateCache(Func<IAssetInfo, bool> predicate)
@@ -397,7 +415,7 @@ internal sealed class CompatibilityAssets : IGameContentHelper, IPackageAssetSer
         }
     }
 
-    private bool InvalidateAssets(IEnumerable<IAssetName> names)
+    private bool InvalidateAssets(IReadOnlyList<IAssetName> names)
     {
         lock (gate)
         {

@@ -2,8 +2,10 @@ mod catalog;
 mod game;
 mod nexus;
 mod packages;
+mod reporting;
 pub(crate) mod smapi;
 mod studio;
+mod support;
 
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -12,6 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
@@ -25,6 +28,7 @@ struct Workspace {
     studio: Mutex<()>,
     nexus: Mutex<Option<(nexus::Nexus, nexus::Account)>>,
     nexus_pending: Mutex<Option<(nexus::ManagerFile, String)>>,
+    mock: support::MockEndpoints,
 }
 
 type AppState<'a> = State<'a, Arc<Workspace>>;
@@ -36,6 +40,7 @@ struct LaunchStatus {
     phase: &'static str,
     message: String,
     code: Option<i32>,
+    game_closed: bool,
 }
 
 impl LaunchStatus {
@@ -51,6 +56,8 @@ struct Snapshot {
     install: Option<game::Install>,
     data_dir: PathBuf,
     isolation_supported: bool,
+    patreon_available: bool,
+    remote_support_available: bool,
 }
 
 #[derive(Serialize)]
@@ -66,8 +73,10 @@ fn supports_isolation() -> bool {
 impl Workspace {
     fn new(root: PathBuf) -> Result<Self> {
         let catalog = Catalog::load(&root)?;
+        let root = root.canonicalize()?;
         Ok(Self {
-            root: root.canonicalize()?,
+            mock: support::MockEndpoints::new(&root),
+            root,
             catalog: Mutex::new(catalog),
             status: Mutex::new(LaunchStatus {
                 phase: "idle",
@@ -128,7 +137,7 @@ impl Workspace {
     fn run_game(&self, catalog: &Catalog, app: &AppHandle) -> Result<i32> {
         let profile = catalog.active.map(|key| catalog.profile(key)).transpose()?;
         let wait_for_ready =
-            profile.is_some_and(|profile| profile.runtime != catalog::Runtime::Smapi);
+            profile.is_none_or(|profile| profile.runtime != catalog::Runtime::Smapi);
         self.run_logged(app, wait_for_ready, |log, ready| {
             game::start(&self.root, catalog, profile, log, ready)
         })
@@ -162,6 +171,7 @@ impl Workspace {
                         status.phase = "running";
                         status.clone()
                     };
+                    self.mock.record("game_started", json!({}));
                     running.notify(app);
                     break child.wait().context("Waiting for the game to exit")?;
                 }
@@ -214,11 +224,23 @@ async fn snapshot(state: AppState<'_>) -> UiResult<Snapshot> {
             next.write(&state.root)?;
             *current = next;
         }
+        let patreon_available = match support::patreon_url(&state.root) {
+            Ok(Some(_)) => true,
+            Ok(None) => false,
+            Err(_) => {
+                state
+                    .mock
+                    .record("launcher_error", json!({"source": "support_config"}));
+                false
+            }
+        };
         Ok(Snapshot {
             catalog: current.clone(),
             install,
             data_dir: state.root.clone(),
             isolation_supported: supports_isolation(),
+            patreon_available,
+            remote_support_available: state.mock.remote_support_available(),
         })
     })
     .await
@@ -631,30 +653,54 @@ fn begin_launch(
         };
         status.clone()
     };
+    state.mock.record("game_launch_requested", json!({}));
     starting.notify(&app);
     std::thread::spawn(move || {
         let result = launch(&state, &app);
+        let game_closed = state.status().is_ok_and(|status| status.phase == "running");
         let finished = match result {
             Ok(0) => LaunchStatus {
                 phase: "finished",
                 message: "Game closed".to_owned(),
                 code: Some(0),
+                game_closed,
             },
             Ok(code) => LaunchStatus {
                 phase: "error",
                 message: format!("The game exited with code {code}. Open the log for details."),
                 code: Some(code),
+                game_closed,
             },
             Err(error) => LaunchStatus {
                 phase: "error",
                 message: format!("{error:#}"),
                 code: None,
+                game_closed,
             },
         };
+        if game_closed {
+            state
+                .mock
+                .record("game_exited", json!({"exitCode": finished.code}));
+        }
+        if finished.phase == "error" {
+            let event = if game_closed {
+                "game_error"
+            } else {
+                "game_launch_failed"
+            };
+            state.mock.record(event, json!({"exitCode": finished.code}));
+        }
         if let Ok(mut status) = state.status() {
             *status = finished.clone();
         }
         finished.notify(&app);
+        if game_closed
+            && let Some(window) = app.get_webview_window("main")
+            && window.is_visible().is_ok_and(|visible| !visible)
+        {
+            let _ = window.show();
+        }
     });
     Ok(())
 }
@@ -662,6 +708,34 @@ fn begin_launch(
 #[tauri::command]
 fn launch_status(state: AppState<'_>) -> UiResult<LaunchStatus> {
     ui(state.status().map(|status| status.clone()))
+}
+
+#[tauri::command]
+async fn mock_log_event(state: AppState<'_>, input: support::UiEvent) -> UiResult<()> {
+    let state = Arc::clone(&state);
+    worker(move || state.mock.ui_event(input)).await
+}
+
+#[tauri::command]
+async fn mock_submit_support(
+    state: AppState<'_>,
+    input: support::Ticket,
+) -> UiResult<support::TicketReceipt> {
+    let state = Arc::clone(&state);
+    worker(move || state.mock.submit(input)).await
+}
+
+#[tauri::command]
+async fn open_patreon(state: AppState<'_>) -> UiResult<()> {
+    let state = Arc::clone(&state);
+    worker(move || {
+        let url =
+            support::patreon_url(&state.root)?.context("The Patreon page is not configured")?;
+        show_directory(Path::new(url.as_str())).context("Opening Patreon in the browser")?;
+        state.mock.record("patreon_opened", json!({}));
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -720,7 +794,7 @@ fn show_directory(path: &Path) -> Result<()> {
     const OPENER: &str = "explorer.exe";
     #[cfg(not(any(target_os = "macos", windows)))]
     const OPENER: &str = "xdg-open";
-    std::process::Command::new(OPENER)
+    crate::launch::child_command(OPENER)
         .arg(path)
         .spawn()
         .context("Opening the folder")?;
@@ -730,10 +804,14 @@ fn show_directory(path: &Path) -> Result<()> {
 pub fn run() -> Result<()> {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if let Some(state) = app.try_state::<Arc<Workspace>>() {
+                state.mock.record("launcher_reopened", json!({}));
+            }
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.show();
                 let _ = window.unminimize();
                 let _ = window.set_focus();
+                let _ = window.emit("support-reminder", ());
             }
         }))
         .plugin(tauri_plugin_dialog::init())
@@ -753,7 +831,9 @@ pub fn run() -> Result<()> {
                 Some(path) => PathBuf::from(path),
                 None => app.path().app_data_dir()?,
             };
-            app.manage(Arc::new(Workspace::new(root)?));
+            let workspace = Workspace::new(root)?;
+            workspace.mock.record("launcher_started", json!({}));
+            app.manage(Arc::new(workspace));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -779,6 +859,9 @@ pub fn run() -> Result<()> {
             export_profile,
             play,
             launch_status,
+            mock_log_event,
+            mock_submit_support,
+            open_patreon,
             set_appearance,
             read_log,
             open_directory,

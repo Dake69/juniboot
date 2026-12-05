@@ -13,6 +13,7 @@ public sealed partial class ModEntry : Mod
     private int phase;
     private uint hold;
     private bool reload;
+    private bool titleIntroSkipped;
     private const string Vineyard = "Custom_BlueMoonVineyard";
 
     public override void Entry(IModHelper helper)
@@ -64,6 +65,15 @@ public sealed partial class ModEntry : Mod
     {
         if (phase == 0 && e.Ticks > 90 && Game1.activeClickableMenu is TitleMenu intro)
         {
+            if (!reload && (!intro.titleInPosition || intro.isTransitioningButtons || intro.buttonsToShow == 0))
+            {
+                if (!titleIntroSkipped)
+                {
+                    intro.skipToTitleButtons();
+                    titleIntroSkipped = true;
+                }
+                return;
+            }
             phase = 1;
             if (benchmarkPath != null)
             {
@@ -83,9 +93,9 @@ public sealed partial class ModEntry : Mod
             Game1.player.Name = "Juniboot";
             Game1.player.farmName.Value = "Expanded QA";
             Game1.player.favoriteThing.Value = "Blue Moon";
+            Mark("creating farm");
             intro.createdNewCharacter(true);
-            if (frontier)
-                Game1.options.pauseWhenOutOfFocus = false;
+            Game1.options.pauseWhenOutOfFocus = false;
             return;
         }
 
@@ -209,7 +219,10 @@ public sealed partial class ModEntry : Mod
     {
         phase = 5;
         if (reload)
-            Game1.exitToTitle = true;
+        {
+            Mark("done");
+            GameRunner.instance.Exit();
+        }
         else
             Game1.warpFarmer("FarmHouse", 9, 8, false);
     }

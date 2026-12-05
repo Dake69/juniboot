@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use super::{
     catalog::NexusSource,
-    packages::{ImportSource, MAX_ARCHIVE_SIZE},
+    packages::{ArchiveBudget, ImportSource, MAX_ARCHIVE_SIZE},
 };
 
 mod browse;
@@ -347,7 +347,7 @@ impl Nexus {
     pub(super) fn with_credentials(secret: Option<String>) -> Result<Self> {
         let secret = secret
             .filter(|value| !value.trim().is_empty())
-            .or_else(|| std::env::var("JUNIBOOT_NEXUS_API_KEY").ok())
+            .or_else(|| std::env::var(crate::launch::NEXUS_API_KEY_ENV).ok())
             .filter(|value| !value.trim().is_empty())
             .context("Enter your personal Nexus Mods API key")?;
         let mut key = HeaderValue::from_str(secret.trim()).context("Invalid Nexus Mods API key")?;
@@ -484,9 +484,15 @@ impl Nexus {
         }
     }
 
-    fn download(&self, id: u32, file: u32, ticket: Option<Ticket>) -> Result<ImportSource> {
+    fn download(
+        &self,
+        id: u32,
+        file: u32,
+        ticket: Option<Ticket>,
+        budget: Option<&mut ArchiveBudget>,
+    ) -> Result<ImportSource> {
         let response = self.download_response(id, file, ticket.as_ref())?;
-        import_response(response, &|_, _| {}).map(|source| {
+        import_response(response, &|_, _| {}, budget).and_then(|source| {
             source.with_nexus(NexusSource {
                 mod_id: id,
                 file_id: Some(file),
@@ -582,8 +588,8 @@ impl Nexus {
                 .context("Publishing the downloaded file")?;
             Ok(None)
         } else {
-            let source = import_response(response, &progress)?;
-            Ok(Some(source.with_nexus(self.source(id, file))))
+            let source = import_response(response, &progress, None)?;
+            Ok(Some(source.with_nexus(self.source(id, file))?))
         }
     }
 
@@ -612,10 +618,11 @@ impl Nexus {
         let files = revision.required_files()?;
         let total = files.len();
         let mut sources = Vec::with_capacity(total);
+        let mut budget = ArchiveBudget::collection();
         for (index, (id, file)) in files.into_iter().enumerate() {
             progress(index + 1, total);
             sources.push(
-                self.download(id, file, None)
+                self.download(id, file, None, Some(&mut budget))
                     .with_context(|| format!("Collection file {id}/{file}"))?,
             );
         }
@@ -707,8 +714,10 @@ pub(super) fn import(
                 None => nexus.main_file(id)?,
             };
             progress(1, 1);
-            match nexus.download(id, file, ticket) {
-                Ok(source) => Ok(LinkImport::Ready(source.with_nexus(nexus.source(id, file)))),
+            match nexus.download(id, file, ticket, None) {
+                Ok(source) => Ok(LinkImport::Ready(
+                    source.with_nexus(nexus.source(id, file))?,
+                )),
                 Err(error) if error.is::<DownloadApproval>() => {
                     Ok(LinkImport::NeedsApproval(ManagerFile {
                         mod_id: id,
@@ -795,6 +804,7 @@ fn save_response(
 fn import_response(
     response: Response,
     progress: &impl Fn(u64, Option<u64>),
+    budget: Option<&mut ArchiveBudget>,
 ) -> Result<ImportSource> {
     let temp = tempfile::tempdir()?;
     let pending = temp.path().join("download");
@@ -817,7 +827,10 @@ fn import_response(
     };
     let archive = temp.path().join(format!("download.{extension}"));
     fs::rename(&pending, &archive)?;
-    ImportSource::read(&archive)
+    match budget {
+        Some(budget) => ImportSource::read_with_budget(&archive, budget),
+        None => ImportSource::read(&archive),
+    }
 }
 
 #[cfg(test)]

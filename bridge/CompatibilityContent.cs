@@ -30,6 +30,7 @@ namespace Juniboot
     internal interface IPackageAssetService
     {
         T LoadPackageAsset<T>(string packageId, string root, string relativePath) where T : notnull;
+        void InvalidateBaseAssets(IEnumerable<string> names);
     }
 
     internal sealed class ModContentHelper : IModContentHelper

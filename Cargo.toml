@@ -67,7 +67,7 @@ features = ["v4"]
 optional = true
 
 [dependencies.zip]
-version = "8"
+version = "9.0.5"
 default-features = false
 features = ["deflate"]
 optional = true
@@ -81,7 +81,7 @@ features = []
 version = "0.10"
 
 [build-dependencies.zip]
-version = "8"
+version = "9.0.5"
 default-features = false
 features = ["deflate"]
 optional = true

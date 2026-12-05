@@ -1,13 +1,13 @@
 use std::collections::BTreeMap;
-use std::fs::File;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 
-use super::{Dependency, Manifest, Mod, package_file, valid_id, validate_dependencies};
+use super::{
+    Dependency, Manifest, Mod, manifest_bytes, package_file, valid_id, validate_dependencies,
+};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -102,12 +102,7 @@ impl TryFrom<OriginalDependency> for ApiDependency {
 }
 
 pub(super) fn read_mod(directory: &Path, path: &Path) -> Result<Mod> {
-    const LIMIT: u64 = 1024 * 1024;
-    let mut bytes = Vec::new();
-    File::open(path)?.take(LIMIT + 1).read_to_end(&mut bytes)?;
-    ensure!(bytes.len() as u64 <= LIMIT, "manifest exceeds 1 MiB");
-    let original: OriginalManifest =
-        serde_json_lenient::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))?;
+    let original: OriginalManifest = serde_json_lenient::from_slice(&manifest_bytes(path)?)?;
     ensure!(valid_id(&original.id), "invalid mod ID {:?}", original.id);
     let assembly = match (&original.entry_dll, &original.content_pack_for) {
         (Some(entry), None) => Some(package_file(directory, entry, "EntryDll", "dll")?),

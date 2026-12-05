@@ -104,8 +104,7 @@ namespace Juniboot
         {
             if (file == null || !File.Exists(file))
                 return null;
-            string json = File.ReadAllText(file);
-            return string.IsNullOrWhiteSpace(json) ? null : JsonConvert.DeserializeObject<T>(json, CompatibilityJson.Settings);
+            return (T?)CompatibilityJson.ReadFile(file, typeof(T));
         }
 
         internal static void Write<T>(string path, T? data) where T : class
