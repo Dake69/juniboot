@@ -5,6 +5,7 @@ const svgPaths = {
   terminal: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="m19 13.5 1.6 1.2-1.5 2.6-1.9-.6a6 6 0 0 1-1.6.9l-.4 2h-3l-.4-2a6 6 0 0 1-1.6-.9l-1.9.6-1.5-2.6 1.6-1.2a7 7 0 0 1 0-1.8L6.8 10l1.5-2.6 1.9.6a6 6 0 0 1 1.6-.9l.4-2h3l.4 2a6 6 0 0 1 1.6.9l1.9-.6 1.5 2.6L19 11.7a7 7 0 0 1 0 1.8Z" transform="translate(-1.7 -.1)"/>',
   play: '<path fill="currentColor" stroke="none" d="M7 4.9c0-1 1.1-1.6 2-1.1l11 7.1c.8.5.8 1.7 0 2.2l-11 7.1c-.9.5-2-.1-2-1.1V4.9Z"/>',
+  pause: '<path d="M9 5v14m6-14v14" stroke-width="2.5"/>',
   chevron: '<path d="m9 18 6-6-6-6"/>',
   down: '<path d="m6 9 6 6 6-6"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
@@ -22,6 +23,12 @@ const svgPaths = {
   moon: '<path d="M20.9 13.35A9 9 0 0 1 10.65 3.1a9 9 0 1 0 10.25 10.25Z"/>',
   refresh: '<path d="M20 11a8 8 0 1 0-2 6m2-11v5h-5"/>',
   game: '<path d="M7.5 7h9a4 4 0 0 1 3.8 3l1.2 4.8a2.5 2.5 0 0 1-4.2 2.4L15 15H9l-2.3 2.2a2.5 2.5 0 0 1-4.2-2.4L3.7 10a4 4 0 0 1 3.8-3Z"/><path d="M8 9v5m-2.5-2.5h5m4.5-1.5h.01m2 3h.01"/>',
+  profile: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M8 9h8m-8 6h8M11 7v4m3 2v4"/>',
+  archive: '<rect x="3" y="3" width="18" height="5" rx="1"/><path d="M5 8v11a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8m-9 4h4"/>',
+  help: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="m5.6 5.6 4.3 4.3m4.2 4.2 4.3 4.3m0-12.8-4.3 4.3m-4.2 4.2-4.3 4.3"/>',
+  spark: '<path d="M12 2c0 6-4 10-10 10 6 0 10 4 10 10 0-6 4-10 10-10-6 0-10-4-10-10Z"/>',
+  bell: '<path d="M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0"/>',
+  mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m4 7 8 6 8-6"/>',
 };
 const icon = (name, size = 20) => `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">${svgPaths[name] || ""}</svg>`;
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => ({
@@ -49,50 +56,63 @@ window.addEventListener("unhandledrejection", () => recordMockEvent({ kind: "fro
 const root = document.querySelector("#app");
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const animations = new WeakMap();
+const sceneVisibility = typeof IntersectionObserver === "function" ? new IntersectionObserver((entries) => {
+  for (const entry of entries) entry.target.classList.toggle("scene-offscreen", !entry.isIntersecting);
+}) : null;
 const pages = {
   home: ["Home", "home"],
   mods: ["Mods", "puzzle"],
-  nexus: ["Nexus Mods", "search"],
-  packs: ["Modpacks", "layers"],
+  profiles: ["Profiles", "profile"],
   studio: ["Mod Studio", "edit"],
   logs: ["Log", "terminal"],
   settings: ["Settings", "settings"],
 };
+const modSections = { library: ["Library", "puzzle"], browse: ["Browse mods", "search"], packs: ["Modpacks", "layers"] };
 const state = {
-  data: null, page: "home", search: "", filter: "all", status: { phase: "idle" }, log: "",
+  data: null, page: launcherPreferences.get("startPage"), modsSection: "library", search: "", filter: "all", status: { phase: "idle" }, log: "",
   draft: null, pathDraft: null, confirm: null, busy: false, toast: null,
   listen: null, logTimer: null, logRequest: 0,
-  supportNotice: "startup",
+  supportNotice: launcherPreferences.get("startupReminder") ? "startup" : null,
 };
 const catalog = () => state.data.catalog;
 const active = () => catalog().profiles.find((item) => item.key === catalog().active);
+const currentView = () => state.page === "mods" ? state.modsSection : state.page;
 const isRunning = () => ["starting", "running"].includes(state.status.phase);
 const runtimeName = (runtime) => ({ smapi: "SMAPI", juniboot: "Juniboot", compatible: "Juniboot compatibility" })[runtime];
 const acceptsPackage = (runtime, kind) => runtime === kind || runtime === "compatible";
 const countMods = (size) => `${size} ${size === 1 ? "mod" : "mods"}`;
+const motionReduced = () => reducedMotion.matches || launcherPreferences.get("motion") === "reduced";
 const button = (label, image, action, extra = "", variant = "") =>
   `<button type="button" class="button ${variant}" data-action="${action}" ${extra}>${image ? icon(image, 17) : ""}<span>${label}</span></button>`;
 const iconButton = (label, image, action, extra = "") =>
   `<button type="button" class="icon-button" data-action="${action}" aria-label="${label}" title="${label}" ${extra}>${icon(image, 18)}</button>`;
 
-function motion(element, keyframes, duration) {
+function motion(element, keyframes, duration, delay = 0) {
   if (!element) return;
   animations.get(element)?.cancel();
-  if (reducedMotion.matches || !element.animate) return;
+  if (motionReduced() || !element.animate) return;
   const animation = element.animate(keyframes, {
-    duration, easing: "cubic-bezier(.22,.75,.22,1)", fill: "backwards",
+    duration, delay, easing: "cubic-bezier(.22,.75,.22,1)", fill: "backwards",
   });
   animations.set(element, animation);
   return animation;
 }
 
-function enterPage() {
-  motion(root.querySelector(".content"), [
-    { opacity: .68, transform: "translateY(6px)" }, { opacity: 1, transform: "translateY(0)" },
-  ], 230);
+function enterPage(sectionOnly = false) {
+  const content = root.querySelector(sectionOnly ? ".mods-panel" : ".content");
+  motion(content, [
+    { opacity: .65, transform: "translateY(7px)" }, { opacity: 1, transform: "translateY(0)" },
+  ], sectionOnly ? 200 : 245);
   motion(root.querySelector(".launch-art"), [
-    { opacity: .75, transform: "scale(1.026)" }, { opacity: 1, transform: "scale(1)" },
-  ], 440);
+    { opacity: .66, transform: "scale(1.045)" }, { opacity: 1, transform: "scale(1)" },
+  ], 640);
+  motion(root.querySelector(".launch-copy"), [
+    { opacity: .7, transform: "translateY(11px)" }, { opacity: 1, transform: "translateY(0)" },
+  ], 340, 35);
+  const cards = content.querySelectorAll(".source-card, .profile-row");
+  Array.from(cards).slice(0, 4).forEach((card, index) => {
+    motion(card, [{ opacity: .6, transform: "translateY(8px)" }, { opacity: 1, transform: "translateY(0)" }], 240, index * 36);
+  });
 }
 
 function syncAppearance() {
@@ -124,7 +144,7 @@ function mount() {
           <img src="assets/mark.png" width="30" height="30" alt=""><span>Juniboot</span>
         </button>
         <nav aria-label="Juniboot navigation">
-          <div class="nav-block">${["home", "mods", "nexus", "packs", "studio"].map(navItem).join("")}</div>
+          <div class="nav-block">${["home", "mods", "profiles", "studio"].map(navItem).join("")}</div>
           <div class="nav-block secondary">${["logs", "settings"].map(navItem).join("")}</div>
         </nav>
         <span class="version">Juniboot 0.6.2</span>
@@ -165,7 +185,7 @@ function render() {
   const content = main.querySelector(".content");
   const previousScroll = main.scrollTop;
   const focused = content.contains(document.activeElement) ? document.activeElement : null;
-  const range = focused?.matches("#mod-search, #game-path, #studio-editor")
+  const range = focused?.matches("#mod-search, #nexus-search, #game-path, #studio-editor")
     ? [focused.selectionStart, focused.selectionEnd, focused.selectionDirection] : null;
   for (const item of root.querySelectorAll(".nav-item")) {
     if (item.dataset.page === state.page) item.setAttribute("aria-current", "page");
@@ -173,6 +193,10 @@ function render() {
   }
   main.querySelector(".page-title").textContent = pages[state.page][0];
   content.innerHTML = views[state.page]();
+  sceneVisibility?.disconnect();
+  const scene = content.querySelector(".launch-art");
+  if (scene) sceneVisibility?.observe(scene);
+  syncSceneVisibility();
   main.scrollTop = previousScroll;
   const replacement = focused?.id && document.getElementById(focused.id);
   if (replacement) {
@@ -193,8 +217,8 @@ function navItem(key) {
   return `<button type="button" class="nav-item" data-action="navigate" data-page="${key}" aria-label="${label}" title="${label}">${icon(graphic, 19)}<span>${label}</span></button>`;
 }
 
-function pageHeading(title, actions = "") {
-  return `<div class="page-heading"><h1 tabindex="-1">${title}</h1>${actions ? `<div class="actions">${actions}</div>` : ""}</div>`;
+function pageHeading(title, actions = "", description = "") {
+  return `<div class="page-heading"><div><h1 tabindex="-1">${title}</h1>${description ? `<p>${description}</p>` : ""}</div>${actions ? `<div class="actions">${actions}</div>` : ""}</div>`;
 }
 
 function profileSelect() {
@@ -207,7 +231,17 @@ function profileSelect() {
 function dashboard() {
   return `
     <section class="launch-section" aria-labelledby="game-title">
-      <div class="launch-art" aria-hidden="true"></div>
+      <div class="launch-art" aria-hidden="true">
+        <div class="launch-scene">
+          <div class="launch-details">
+            <div class="launch-water"></div>
+            <div class="launch-lights"></div>
+            <div class="launch-smoke"><i></i><i></i><i></i></div>
+            <div class="launch-fireflies"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+          </div>
+        </div>
+      </div>
+      ${iconButton("Pause background animation", "pause", "toggle-scene", 'id="scene-toggle"')}
       <div class="launch-copy">
         <h1 id="game-title" tabindex="-1">Stardew Valley</h1>
         <div class="launch-controls">
@@ -221,54 +255,88 @@ function dashboard() {
     </section>
     ${active() && active().runtime !== "smapi" ? '<p class="control-hint"><kbd>F8</kbd> Juniboot Control in game</p>' : ""}
     <div id="launch-banner" class="launch-banner" aria-live="polite" hidden></div>
+    <div class="home-actions" aria-label="Find mods">
+      ${button("Browse mods", "search", "navigate", 'data-page="mods" data-section="browse"')}
+      ${button("Get a modpack", "layers", "navigate", 'data-page="mods" data-section="packs"')}
+    </div>
     <section class="recent">
-      <div class="section-head"><h2>Modpacks</h2>${button("Manage", "chevron", "navigate", 'data-page="packs"', "quiet")}</div>
-      ${packList(catalog().profiles.slice(0, 4), true)}
+      <div class="section-head"><h2>Launch profiles</h2>${button("Manage profiles", "chevron", "navigate", 'data-page="profiles"', "quiet")}</div>
+      ${profileList(catalog().profiles.slice(0, 4), true)}
     </section>`;
 }
 
-function packRow(profile, compact) {
+function profileRow(profile, compact) {
   const selected = profile.key === catalog().active;
   const key = `data-key="${profile.key}"`;
-  return `<li class="pack-row ${selected ? "active-pack" : ""}">
-    <div class="pack-title"><h3>${esc(profile.name)}</h3>${profile.description ? `<p>${esc(profile.description)}</p>` : ""}</div>
-    <div class="pack-meta"><span>${runtimeName(profile.runtime)}</span><span>${countMods(profile.enabled.length)}</span></div>
-    <div class="pack-actions">
-      ${selected ? `<span class="selection">${icon("check", 15)} Selected</span>` : button("Select", "", "select-profile", `${key} aria-label="Select modpack ${esc(profile.name)}"`, "quiet")}
-      ${iconButton("Edit modpack", "edit", "edit-profile", key)}
-      ${compact ? "" : iconButton("Export modpack", "export", "export-pack", key) + iconButton("Delete modpack", "trash", "confirm-profile", key)}
+  return `<li class="profile-row ${selected ? "active-profile" : ""}">
+    <div class="profile-identity"><span class="profile-mark">${icon("profile", 19)}</span><div class="profile-title"><h3>${esc(profile.name)}</h3>${profile.description ? `<p>${esc(profile.description)}</p>` : ""}</div></div>
+    <div class="profile-meta"><span>${runtimeName(profile.runtime)}</span><span>${countMods(profile.enabled.length)}</span></div>
+    <div class="profile-actions">
+      ${selected ? `<span class="selection">${icon("check", 15)} Selected</span>` : button("Select", "", "select-profile", `${key} aria-label="Select profile ${esc(profile.name)}"`, "quiet")}
+      ${iconButton("Edit profile", "edit", "edit-profile", key)}
+      ${compact ? "" : iconButton("Export as modpack", "export", "export-pack", key) + iconButton("Delete profile", "trash", "confirm-profile", key)}
     </div>
   </li>`;
 }
 
-function packList(profiles, compact = false) {
+function profileList(profiles, compact = false) {
   return profiles.length
-    ? `<ul class="pack-list">${profiles.map((profile) => packRow(profile, compact)).join("")}</ul>`
-    : `<p class="empty-packs">No modpacks yet. ${compact ? button("New modpack", "plus", "edit-profile", "", "quiet") : ""}</p>`;
+    ? `<ul class="profile-list">${profiles.map((profile) => profileRow(profile, compact)).join("")}</ul>`
+    : `<div class="panel profile-empty">${empty("No launch profiles yet", "Create a profile to play with mods, or install a modpack to get a ready-to-play setup.")}${compact ? button("New profile", "plus", "edit-profile", "", "quiet") : ""}</div>`;
 }
 
-function packsPage() {
+function profilesPage() {
   return `
-    ${pageHeading("Modpacks",
-      button("Nexus Mods", "import", "open-nexus") +
-      button("Import archive", "import", "import", 'data-kind="zip" data-pack="true"') +
-      button("New modpack", "plus", "edit-profile", "", "primary"))}
-    ${packList(catalog().profiles)}`;
+    ${pageHeading("Launch profiles", button("New profile", "plus", "edit-profile", "", "primary"),
+      "Choose the loader, enabled mods, and save settings for each playthrough.")}
+    ${profileList(catalog().profiles)}`;
 }
 
 function modsPage() {
+  const sectionViews = { library: modLibrary, browse: nexusCatalog, packs: modpacksView };
+  return `
+    ${pageHeading("Mods")}
+    <nav class="mods-nav" aria-label="Mods sections">
+      ${Object.entries(modSections).map(([key, [label, graphic]]) => button(label, graphic, "navigate",
+    `id="mods-section-${key}" data-page="mods" data-section="${key}" aria-current="${state.modsSection === key ? "true" : "false"}"`, "mods-tab")).join("")}
+    </nav>
+    <div class="mods-panel">${sectionViews[state.modsSection]()}</div>`;
+}
+
+function modpacksView() {
+  return `
+    <section aria-labelledby="modpacks-heading">
+      <div class="modpacks-intro"><h2 id="modpacks-heading">Install a modpack</h2>
+        <p>Install a whole set of mods together. Juniboot creates a launch profile with the included mods already enabled.</p></div>
+      <div class="modpack-sources">
+        <article class="source-card collection-card">
+          <span class="source-icon">${icon("layers", 24)}</span>
+          <div><h3>Nexus collection</h3><p>Paste a Stardew Valley collection link to download its required files in one go. Requires Nexus Mods Premium.</p></div>
+          <div class="actions">${button("Download collection", "import", "open-nexus", 'data-collection="true"', "primary")}
+            ${button("Browse collections", "chevron", "nexus-open", 'data-section="collections"', "quiet")}</div>
+        </article>
+        <article class="source-card">
+          <span class="source-icon">${icon("archive", 24)}</span>
+          <div><h3>Modpack archive</h3><p>Open a shared Juniboot pack or a ZIP or 7z archive containing multiple mods.</p></div>
+          <div class="actions">${button("Import modpack", "import", "import", 'data-kind="pack"')}</div>
+        </article>
+      </div>
+    </section>`;
+}
+
+function modLibrary() {
   const profile = active();
   return `
-    ${pageHeading("Mod library",
-      button("Folder", "folder", "import", 'data-kind="folder"') +
-      button("Import archive", "import", "import", 'data-kind="zip"') +
-      button("Nexus Mods", "search", "navigate", 'data-page="nexus"', "primary"))}
-    <section class="panel library">
+    <div class="section-head mods-toolbar"><h2>Installed mods</h2><div class="actions">
+      ${button("Import folder", "folder", "import", 'data-kind="folder"')}
+      ${button("Import archive", "import", "import", 'data-kind="zip"')}
+    </div></div>
+    <section class="panel library" aria-label="Installed mods">
       <div class="library-controls">
         <label class="search-field">${icon("search", 19)}<input id="mod-search" type="search" aria-label="Search mods" placeholder="Search mods…" value="${esc(state.search)}"></label>
         <div class="select-field"><select class="field" aria-label="Loader" data-choice="filter">${[["all", "All loaders"], ["juniboot", "Juniboot"], ["smapi", "SMAPI"]].map(([value, name]) => `<option value="${value}" ${state.filter === value ? "selected" : ""}>${name}</option>`).join("")}</select>${icon("down", 15)}</div>
       </div>
-      <div class="library-context"><span>${icon("layers", 17)} ${profile ? `Active modpack <strong>${esc(profile.name)}</strong>` : "Vanilla profile selected"}</span>${profile ? button("Edit", "edit", "edit-profile", `data-key="${profile.key}"`, "quiet") : button("Select modpack", "chevron", "navigate", 'data-page="packs"', "quiet")}</div>
+      <div class="library-context"><span>${icon("profile", 17)} ${profile ? `Active profile <strong>${esc(profile.name)}</strong>` : "Vanilla profile selected"}</span>${profile ? button("Edit profile", "edit", "edit-profile", `data-key="${profile.key}"`, "quiet") : button("Choose profile", "chevron", "navigate", 'data-page="profiles"', "quiet")}</div>
       <div class="library-context nexus-library-updates">${button("Check for updates", "refresh", "nexus-check-updates", "", "quiet")}
         <span id="nexus-update-status" role="status">${nexusUpdateStatus()}</span></div>
       <div id="mods-list">${modRows()}</div>
@@ -283,7 +351,7 @@ function modRows() {
     [item.name, item.id, item.author].some((value) => value.toLocaleLowerCase("en").includes(query)));
   if (!available.length) {
     return empty(catalog().mods.length ? "No matching mods" : "No mods in your library",
-      catalog().mods.length ? "Try a different search or filter." : "Import an archive, mod folder, or Nexus Mods link.");
+      catalog().mods.length ? "Try a different search or filter." : "Import a mod or find one under Browse mods.");
   }
   return available.map((item) => {
     const checked = profile?.enabled.includes(item.key);
@@ -293,7 +361,7 @@ function modRows() {
       <div class="mod-text"><strong>${esc(item.name)}</strong><small>${esc(item.version)}${item.author ? ` · ${esc(item.author)}` : ""}</small>${item.description ? `<p>${esc(item.description)}</p>` : ""}
         ${update ? button(`Update to ${esc(update.version)}`, "refresh", "nexus-update", `id="nexus-update-${item.key}" data-key="${item.key}"`, "quiet mod-update") : ""}</div>
       <span class="runtime">${runtimeName(item.runtime)}</span>
-      <label class="switch" title="${compatible ? "Enable in the active modpack" : "Select a modpack that uses this loader"}">
+      <label class="switch" title="${compatible ? "Enable in the active profile" : "Select a profile that uses this loader"}">
         <input type="checkbox" id="mod-${item.key}" data-choice="toggle-mod" data-key="${item.key}" aria-label="Enable ${esc(item.name)}" ${checked ? "checked" : ""} ${compatible ? "" : "disabled"}><span></span>
       </label>
       ${iconButton("Remove mod from library", "trash", "confirm-mod", `data-key="${item.key}"`)}
@@ -305,47 +373,87 @@ function empty(title, description) {
   return `<div class="empty"><h3>${title}</h3><p>${description}</p></div>`;
 }
 
+function settingHeader(id, title, graphic) {
+  return `<div class="setting-title"><span class="setting-icon">${icon(graphic, 18)}</span><h2 id="${id}">${title}</h2></div>`;
+}
+
+function settingSelect(name, title, choices, description = "") {
+  const theme = name === "theme";
+  const value = theme ? appearance.preference : launcherPreferences.get(name);
+  const id = theme ? "theme-preference" : `preference-${name}`;
+  return `<div class="setting-row">
+    <div><label for="${id}">${title}</label>${description ? `<small id="${id}-help">${description}</small>` : ""}</div>
+    <div class="select-field">
+      <select class="field" id="${id}" ${theme ? 'data-choice="theme"' : `data-preference="${name}"`} ${description ? `aria-describedby="${id}-help"` : ""}>
+        ${choices.map(([key, label]) => `<option value="${key}" ${key === value ? "selected" : ""}>${label}</option>`).join("")}
+      </select>${icon("down", 15)}
+    </div>
+  </div>`;
+}
+
+function settingToggle(name, title, description) {
+  const id = `preference-${name}`;
+  return `<div class="setting-row">
+    <div><label for="${id}">${title}</label><small id="${id}-help">${description}</small></div>
+    <div class="switch">
+      <input type="checkbox" id="${id}" data-preference="${name}" aria-describedby="${id}-help" ${launcherPreferences.get(name) ? "checked" : ""}><span></span>
+    </div>
+  </div>`;
+}
+
 function settingsPage() {
   return `
     ${pageHeading("Settings")}
-    <section class="panel settings-panel appearance-panel" aria-labelledby="appearance-heading">
-      <h2 id="appearance-heading">Appearance</h2>
-      <div class="theme-setting">
-        <label for="theme-preference">Theme</label>
-        <div class="select-field">
-          <select class="field" id="theme-preference" data-choice="theme">
-            <option value="system">System</option>
-            <option value="light">Light</option>
-            <option value="dark">Dark</option>
-          </select>${icon("down", 15)}
-        </div>
-      </div>
-    </section>
-    <section class="panel settings-panel">
-      <div class="setting-title"><h2>Stardew Valley</h2>${!state.data.install ? "<p>Juniboot looks for the game in Steam libraries. If you installed it elsewhere, select the game folder.</p>" : ""}</div>
-      <form id="install-form">
-        <label for="game-path">Game folder</label>
-        <div class="path-field"><input id="game-path" class="field" required value="${esc(state.pathDraft ?? catalog().gameDir ?? "")}" placeholder="/path/to/Stardew Valley" autocomplete="off">
-        ${iconButton("Choose game folder", "folder", "choose-game")}</div>
+    <div class="settings-grid">
+      <section class="panel settings-panel" aria-labelledby="appearance-heading">
+        ${settingHeader("appearance-heading", "Appearance", "sun")}
+        ${settingSelect("theme", "Theme", [["system", "System"], ["light", "Light"], ["dark", "Dark"]])}
+        ${settingSelect("motion", "Interface motion", [["system", "System"], ["reduced", "Reduced"]], "Reduce transitions and background motion.")}
+        ${settingToggle("scenePaused", "Pause the Home landscape", "Keep the picture still while using the launcher.")}
+      </section>
+      <section class="panel settings-panel" aria-labelledby="startup-heading">
+        ${settingHeader("startup-heading", "Startup", "spark")}
+        ${settingSelect("startPage", "Open on startup", [["home", "Home"], ["mods", "Mods"], ["profiles", "Profiles"], ["logs", "Launch log"]])}
+        ${settingToggle("startupIntro", "Startup animation", "Show the Juniboot intro when motion is enabled.")}
+      </section>
+      <section class="panel settings-panel" aria-labelledby="profile-defaults-heading">
+        ${settingHeader("profile-defaults-heading", "Mods & profiles", "puzzle")}
+        ${settingToggle("autoNexusUpdates", "Check for mod updates", "Check linked Nexus mods at startup and while Juniboot is open.")}
+        ${settingSelect("defaultLoader", "Loader for new profiles", [["juniboot", "Juniboot"], ["compatible", "Juniboot compatibility"], ["smapi", "SMAPI (bundled)"]])}
+        ${state.data.isolationSupported ? settingToggle("separateSaves", "Separate saves for new profiles", "Start new profiles with their own save folder.") : ""}
+      </section>
+      <section class="panel settings-panel" aria-labelledby="reminders-heading">
+        ${settingHeader("reminders-heading", "Support reminders", "bell")}
+        ${settingToggle("startupReminder", "When Juniboot opens", "Show the support reminder when you open the launcher.")}
+        ${settingToggle("gameReminder", "After closing Stardew Valley", "Show the support reminder when you return from the game.")}
+      </section>
+      <section class="panel settings-panel" aria-labelledby="install-heading">
+        ${settingHeader("install-heading", "Stardew Valley", "game")}
+        ${!state.data.install ? '<p class="setting-copy">Juniboot searches your Steam libraries. For other installations, select the game folder below.</p>' : ""}
+        <form id="install-form">
+          <label for="game-path">Game folder</label>
+          <div class="path-field"><input id="game-path" class="field" required value="${esc(state.pathDraft ?? catalog().gameDir ?? "")}" placeholder="/path/to/Stardew Valley" autocomplete="off">
+          ${iconButton("Choose game folder", "folder", "choose-game")}</div>
+          <div class="actions">
+            <button type="submit" class="button primary">${icon("check", 17)}<span>Save path</span></button>
+            ${button("Detect game", "search", "detect-game")}
+            ${state.data.install ? button("Open game folder", "folder", "open-directory", 'data-target="game"', "quiet") : ""}
+          </div>
+        </form>
+      </section>
+      <section class="panel settings-panel" aria-labelledby="data-heading">
+        ${settingHeader("data-heading", "Data & support", "folder")}
+        <code class="filepath">${esc(state.data.dataDir)}</code>
         <div class="actions">
-          <button type="submit" class="button primary">${icon("check", 17)}<span>Save path</span></button>
-          ${button("Detect game", "search", "detect-game")}
-          ${state.data.install ? button("Open folder", "folder", "open-directory", 'data-target="game"', "quiet") : ""}
+          ${button("Open data folder", "folder", "open-directory", 'data-target="data"')}
+          ${button("Open logs", "terminal", "open-directory", 'data-target="logs"', "quiet")}
         </div>
-      </form>
-    </section>
-    <section class="panel settings-panel">
-      <div class="setting-title"><h2>Juniboot data</h2></div>
-      <code class="filepath">${esc(state.data.dataDir)}</code>
-      ${button("Open data folder", "folder", "open-directory", 'data-target="data"')}
-    </section>
-    <section class="panel settings-panel">
-      <div class="setting-title"><h2>Support</h2></div>
-      <div class="actions">
-        ${button("Get support", "", "open-support")}
-        ${state.data.patreonAvailable ? button("Support on Patreon", "", "open-patreon") : ""}
-      </div>
-    </section>`;
+        <div class="actions settings-support">
+          ${button("Get support", "help", "open-support", 'id="settings-support"')}
+          ${state.data.patreonAvailable ? button("Support on Patreon", "", "open-patreon", "", "quiet") : ""}
+        </div>
+      </section>
+    </div>`;
 }
 
 function logsPage() {
@@ -359,7 +467,7 @@ function logsPage() {
     </section>`;
 }
 
-const views = { home: dashboard, mods: modsPage, nexus: nexusPage, packs: packsPage, studio: studio.view, logs: logsPage, settings: settingsPage };
+const views = { home: dashboard, mods: modsPage, profiles: profilesPage, studio: studio.view, logs: logsPage, settings: settingsPage };
 
 function syncStatus() {
   const status = document.querySelector("#system-status");
@@ -377,10 +485,12 @@ function syncStatus() {
   if (status.dataset.label !== label) {
     status.innerHTML = `${icon(graphic, 16)}<span>${label}</span>`;
     status.dataset.label = label;
+    motion(status.querySelector("svg"), [{ opacity: .45, transform: "scale(.8)" }, { opacity: 1, transform: "scale(1)" }], 175);
   }
   status.dataset.page = isRunning() || phase === "error" ? "logs" : "settings";
   const play = document.querySelector("#play-button");
   if (play) {
+    play.dataset.phase = phase;
     play.setAttribute("aria-disabled", String(isRunning()));
     play.querySelector("span").textContent = phase === "running" ? "Game running" : phase === "starting" ? "Starting…" : "Play";
   }
@@ -420,8 +530,10 @@ function toast(message, error = false) {
 function syncSupportNotice() {
   const notice = document.querySelector("#support-notice");
   if (!notice) return;
+  const wasHidden = notice.hidden;
   notice.hidden = !state.supportNotice;
   if (notice.hidden) return;
+  if (wasHidden) motion(notice, [{ opacity: .4, transform: "translateY(-4px)" }, { opacity: 1, transform: "translateY(0)" }], 240);
   const hasPatreon = Boolean(state.data?.patreonAvailable);
   const message = hasPatreon ? "Help support Juniboot’s development." : "Need help with Juniboot?";
   const text = `${state.supportNotice === "game" ? "Thanks for playing. " : ""}${message}`;
@@ -431,34 +543,76 @@ function syncSupportNotice() {
 }
 
 function showSupportNotice(reason) {
+  if (reason === "startup" && !launcherPreferences.get("startupReminder")) return;
+  if (reason === "game" && !launcherPreferences.get("gameReminder")) return;
   state.supportNotice = reason;
   syncSupportNotice();
+}
+
+function supportHeading(title, description, graphic) {
+  return `<div class="support-hero">
+    <span class="support-icon">${icon(graphic, 24)}</span>
+    <h2 tabindex="-1" id="support-heading">${title}</h2><p>${description}</p>
+    ${iconButton("Close support", "close", "close-dialog")}
+  </div>`;
 }
 
 function openSupport() {
   const dialog = document.querySelector("#support-dialog");
   if (dialog.open) return;
   dialog.innerHTML = `<form id="support-form">
-    <div class="dialog-head"><h2 id="support-heading">Get support</h2>${iconButton("Close", "close", "close-dialog")}</div>
-    <div class="dialog-body">
-      <p id="support-description">Your request is saved on this device.</p>
-      <label for="support-category">Category</label>
-      <select class="field" id="support-category" name="category">
-        <option value="launcher">Launcher</option><option value="game">Game</option>
-        <option value="mods">Mods or modpacks</option><option value="other">Other</option>
-      </select>
-      <label for="support-email">Reply email</label>
-      <input class="field" id="support-email" name="email" type="email" autocomplete="email" maxlength="254" required>
+    ${supportHeading("Get support", "Describe what happened and include the steps that led to it.", "help")}
+    <div class="dialog-body support-body">
+      <div class="support-fields">
+        <div><label for="support-category">Topic</label><div class="select-field">
+          <select class="field" id="support-category" name="category">
+            <option value="launcher">Launcher</option><option value="game">Game</option>
+            <option value="mods">Mods or modpacks</option><option value="other">Other</option>
+          </select>${icon("down", 15)}</div></div>
+        <div><label for="support-email">Reply email</label>
+          <input class="field" id="support-email" name="email" type="email" autocomplete="email" maxlength="254" required></div>
+      </div>
       <label for="support-text">What happened?</label>
-      <textarea class="field" id="support-text" name="message" rows="4" required maxlength="2000" aria-describedby="support-description"></textarea>
-      ${state.data.remoteSupportAvailable ? '<label class="check-item"><input type="checkbox" name="forward"><span>Send the request and reply email to support via Telegram</span></label>' : ""}
+      <textarea class="field" id="support-text" name="message" rows="4" required maxlength="2000" placeholder="Include the mod name or error message if you have it."></textarea>
+      <div class="support-delivery">
+        ${state.data.remoteSupportAvailable ? `<label class="check-item"><input type="checkbox" name="forward" id="support-forward" aria-labelledby="support-forward-label" aria-describedby="support-forward-help">
+          <span><strong id="support-forward-label">Send to Juniboot support</strong><small id="support-forward-help">Send your message and reply email via Telegram. Juniboot also saves a copy on this device.</small></span></label>` : `
+          <div class="support-local">${icon("folder", 18)}<div><strong>Save on this device</strong><p>You can find the saved request in Juniboot’s logs.</p></div></div>`}
+      </div>
       <p class="dialog-error" role="alert" hidden></p>
     </div>
-    <div class="dialog-actions">${button("Cancel", "", "close-dialog")}<button class="button primary" type="submit"><span>Save request</span></button></div>
+    <div class="dialog-actions support-actions">
+      ${state.data.patreonAvailable ? button("Support on Patreon", "", "open-patreon", "", "quiet support-patreon") : ""}
+      ${button("Cancel", "", "close-dialog")}
+      <button class="button primary" id="support-submit" type="submit">${icon("mail", 17)}<span>Save request</span></button>
+    </div>
   </form>`;
   showDialog(dialog);
-  dialog.querySelector("#support-category").focus();
+  dialog.querySelector("#support-heading").focus({ preventScroll: true });
   recordMockEvent({ kind: "support_opened" });
+}
+
+function showSupportReceipt(dialog, { id, queued }, forward) {
+  const description = queued ? "Your request is queued for delivery. Juniboot retries pending requests while it’s open."
+    : forward ? "Your request was saved on this device. Juniboot couldn’t queue it for delivery."
+      : "Your request was saved on this device.";
+  dialog.innerHTML = `<div class="support-receipt">
+    ${supportHeading(queued ? "Request queued" : "Request saved", description, queued || !forward ? "check" : "alert")}
+    <div class="dialog-body support-body">
+      <label for="support-ticket-id">Request ID</label>
+      <div class="path-field"><input class="field" id="support-ticket-id" value="${esc(id)}" readonly>
+        ${iconButton("Copy request ID", "copy", "copy-support-id")}</div>
+      <p class="support-copy-status" role="status" id="support-copy-status"></p>
+    </div>
+    <div class="dialog-actions">
+      ${button("Open logs", "folder", "open-directory", 'data-target="logs"', "quiet")}
+      ${button("Done", "check", "close-dialog", "", "primary")}
+    </div>
+  </div>`;
+  dialog.querySelector("#support-heading").focus({ preventScroll: true });
+  motion(dialog.querySelector(".support-icon"), [
+    { opacity: .48, transform: "scale(.8)" }, { opacity: 1, transform: "scale(1)" },
+  ], 280);
 }
 
 function showDialog(dialog) {
@@ -485,7 +639,7 @@ function closeDialog(dialog) {
     dialog.classList.remove("closing");
     if (dialog.open) dialog.close();
   };
-  dismiss.finished.then(finish, finish);
+  return dismiss.finished.then(finish, finish);
 }
 
 function openProfile(key) {
@@ -498,14 +652,14 @@ function openProfile(key) {
       .map((item) => item.key));
   }
   const draft = {
-    key: profile?.key || null, runtime: profile?.runtime || "juniboot",
+    key: profile?.key || null, runtime: profile?.runtime || launcherPreferences.get("defaultLoader"),
     selected,
   };
   state.draft = draft;
   const dialog = document.querySelector("#profile-dialog");
   dialog.innerHTML = `
     <form id="profile-form">
-      <div class="dialog-head"><h2 id="profile-heading">${profile ? "Edit modpack" : "New modpack"}</h2>${iconButton("Close", "close", "close-dialog")}</div>
+      <div class="dialog-head"><h2 id="profile-heading">${profile ? "Edit profile" : "New profile"}</h2>${iconButton("Close", "close", "close-dialog")}</div>
       <div class="dialog-body">
         <label for="profile-name">Name</label>
         <input class="field" id="profile-name" maxlength="70" required value="${esc(profile?.name)}" placeholder="For example, Autumn Farm">
@@ -514,10 +668,10 @@ function openProfile(key) {
         <label for="profile-runtime">Loader</label>
         <div class="select-field"><select class="field" id="profile-runtime" data-choice="runtime"><option value="juniboot" ${draft.runtime === "juniboot" ? "selected" : ""}>Juniboot</option><option value="compatible" ${draft.runtime === "compatible" ? "selected" : ""}>Juniboot compatibility (experimental)</option><option value="smapi" ${draft.runtime === "smapi" ? "selected" : ""}>SMAPI (bundled)</option></select>${icon("down", 15)}</div>
         <div id="profile-checklist"></div>
-        ${state.data.isolationSupported ? `<label class="check-item isolate"><input type="checkbox" id="profile-isolated" ${profile?.isolated ? "checked" : ""}><span><strong>Separate saves</strong><small>Use a separate save folder for this modpack.</small></span></label>` : ""}
+        ${state.data.isolationSupported ? `<label class="check-item isolate"><input type="checkbox" id="profile-isolated" ${(profile?.isolated ?? launcherPreferences.get("separateSaves")) ? "checked" : ""}><span><strong>Separate saves</strong><small>Use a separate save folder for this profile.</small></span></label>` : ""}
         <p class="dialog-error" role="alert" hidden></p>
       </div>
-      <div class="dialog-actions">${button("Cancel", "", "close-dialog")}<button type="submit" class="button primary">${icon("check", 17)}<span>Save modpack</span></button></div>
+      <div class="dialog-actions">${button("Cancel", "", "close-dialog")}<button type="submit" class="button primary">${icon("check", 17)}<span>Save profile</span></button></div>
     </form>`;
   checklist();
   showDialog(dialog);
@@ -528,7 +682,7 @@ function checklist() {
   const draft = state.draft;
   const items = catalog().mods.filter((item) => acceptsPackage(draft.runtime, item.runtime));
   const node = document.querySelector("#profile-checklist");
-  node.innerHTML = `<p class="checklist-title">Mods in this pack <span>${draft.selected[draft.runtime].size}</span></p>${items.length ? `<div class="checklist">${items.map((item) => `<label class="check-item"><input type="checkbox" data-choice="draft-mod" data-key="${item.key}" ${draft.selected[draft.runtime].has(item.key) ? "checked" : ""}><span><strong>${esc(item.name)}</strong><small>${esc(item.version)}</small></span></label>`).join("")}</div>` : `<p class="checklist-empty">Your library has no mods for ${runtimeName(draft.runtime)}. Import mods to add them to this pack.</p>`}`;
+  node.innerHTML = `<p class="checklist-title">Enabled mods <span>${draft.selected[draft.runtime].size}</span></p>${items.length ? `<div class="checklist">${items.map((item) => `<label class="check-item"><input type="checkbox" data-choice="draft-mod" data-key="${item.key}" ${draft.selected[draft.runtime].has(item.key) ? "checked" : ""}><span><strong>${esc(item.name)}</strong><small>${esc(item.version)}</small></span></label>`).join("")}</div>` : `<p class="checklist-empty">Your library has no mods for ${runtimeName(draft.runtime)}. Import mods to add them to this profile.</p>`}`;
 }
 
 function openConfirm(kind, key) {
@@ -536,9 +690,9 @@ function openConfirm(kind, key) {
   if (!item) return;
   state.confirm = { kind, key };
   const dialog = document.querySelector("#confirm-dialog");
-  dialog.innerHTML = `<div class="dialog-head"><h2 id="confirm-heading">${kind === "mod" ? "Remove mod" : "Delete modpack"}</h2>${iconButton("Close", "close", "close-dialog")}</div>
-    <div class="dialog-body"><p><strong>${esc(item.name)}</strong></p><p>${kind === "mod" ? "This removes the mod from your library and every modpack." : "Delete this modpack and keep its packages in your library."}</p><p class="dialog-error" role="alert" hidden></p></div>
-    <div class="dialog-actions">${button("Cancel", "", "close-dialog")}${button(kind === "mod" ? "Remove mod" : "Delete modpack", "trash", "confirm-remove", "", "danger")}</div>`;
+  dialog.innerHTML = `<div class="dialog-head"><h2 id="confirm-heading">${kind === "mod" ? "Remove mod" : "Delete profile"}</h2>${iconButton("Close", "close", "close-dialog")}</div>
+    <div class="dialog-body"><p><strong>${esc(item.name)}</strong></p><p>${kind === "mod" ? "This removes the mod from your library and every profile." : "The profile’s mods will stay in your library."}</p><p class="dialog-error" role="alert" hidden></p></div>
+    <div class="dialog-actions">${button("Cancel", "", "close-dialog")}${button(kind === "mod" ? "Remove mod" : "Delete profile", "trash", "confirm-remove", "", "danger")}</div>`;
   showDialog(dialog);
 }
 
@@ -547,17 +701,31 @@ async function reload() {
   render();
 }
 
-function go(page) {
-  if (!pages[page] || state.page === page) return;
-  const fromContent = document.activeElement?.closest(".content");
+function go(page, section = state.modsSection) {
+  if (!Object.hasOwn(pages, page) || (page === "mods" && !Object.hasOwn(modSections, section))) return;
+  const sectionOnly = state.page === page;
+  if (sectionOnly && (page !== "mods" || section === state.modsSection)) return;
+  const focused = document.activeElement;
+  const fromContent = focused?.closest(".content");
+  const fromSection = focused?.closest(".mods-nav");
   state.page = page;
+  if (page === "mods") state.modsSection = section;
   render();
-  root.querySelector("main").scrollTop = 0;
-  enterPage();
-  if (fromContent) root.querySelector(".content h1").focus({ preventScroll: true });
+  if (!sectionOnly) root.querySelector("main").scrollTop = 0;
+  activatePage(sectionOnly);
+  if (sectionOnly && fromSection) {
+    document.getElementById(`mods-section-${section}`).focus({ preventScroll: true });
+  } else if (fromContent) {
+    root.querySelector(".content h1")?.focus({ preventScroll: true });
+  }
+}
+
+function activatePage(sectionOnly = false) {
+  enterPage(sectionOnly);
+  const { page, modsSection } = state;
   if (page === "logs") void refreshLog().catch((error) => toast(error, true));
-  if (page === "nexus") void enterNexus();
-  if (page === "mods") void checkNexusUpdates();
+  if (page === "mods" && modsSection === "browse") void enterNexus();
+  if (page === "mods" && modsSection === "library") refreshNexusUpdates();
   if (page === "studio") void studio.enter();
   scheduleLog();
 }
@@ -599,66 +767,79 @@ function updateStatus(status) {
   scheduleLog();
 }
 
-async function importPackage(kind, asPack) {
-  const origin = state.page;
+async function importPackage(kind) {
+  const origin = currentView();
   const path = await api("choose_path", { kind, name: null });
   if (!path) return;
   toast("Importing packages…");
-  const result = await api("import_package", { path, asPack });
+  const result = await api("import_package", { path, asPack: kind === "pack" });
   await completeImport(result, origin);
 }
 
 async function completeImport(result, origin) {
   await reload();
-  if (result.profile && state.page === origin) go("packs");
-  toast(result.profile ? `Added modpack “${result.profile.name}”`
+  if (result.profile && currentView() === origin) {
+    go("profiles");
+    root.querySelector(".content h1").focus({ preventScroll: true });
+  }
+  toast(result.profile ? `Installed modpack “${result.profile.name}” and selected its launch profile`
     : result.added ? `Added ${countMods(result.added)} to your library` : "Your library already contains these versions");
 }
 
-function openNexusDialog() {
+function openNexusDialog(collection = false) {
   const dialog = document.querySelector("#nexus-dialog");
   dialog.innerHTML = `
-    <form id="nexus-form">
-      <div class="dialog-head"><h2 id="nexus-heading">Download from a Nexus link</h2>${iconButton("Close", "close", "close-dialog")}</div>
+    <form id="nexus-form" data-collection="${collection}">
+      <div class="dialog-head"><h2 id="nexus-heading">${collection ? "Download a Nexus collection" : "Download from a Nexus link"}</h2>${iconButton("Close", "close", "close-dialog")}</div>
       <div class="dialog-body">
-        <label for="nexus-link">Mod, collection, or file link</label>
+        <label for="nexus-link">${collection ? "Stardew Valley collection link" : "Mod, collection, or file link"}</label>
         <input class="field" id="nexus-link" name="link" required autocomplete="off" spellcheck="false"
-          placeholder="Nexus Mods page or nxm://…" aria-describedby="nexus-help">
-        <p id="nexus-help" class="checklist-empty">Juniboot selects the latest main file from a mod page. Use a file link to download a specific version. Collection downloads require Premium.</p>
-        <div id="nexus-legacy-account">${nexusLegacyAccount()}</div>
+          placeholder="${collection ? "Paste a collection URL…" : "Nexus Mods page or nxm://…"}" aria-describedby="nexus-help">
+        <p id="nexus-help" class="checklist-empty">${collection ? "Juniboot downloads the required Nexus files and selects the new launch profile. Connect a Nexus Mods Premium account to continue." : "Juniboot selects the latest main file from a mod page. Use a file link to download a specific version. Collection downloads require Premium."}</p>
+        <div id="nexus-legacy-account"></div>
         <p class="checklist-empty" role="status" id="nexus-progress" hidden></p>
+        ${collection ? '<progress id="nexus-collection-progress" aria-label="Collection download progress" hidden></progress>' : ""}
         <p class="dialog-error" role="alert" hidden></p>
       </div>
-      <div class="dialog-actions">${button("Cancel", "", "close-dialog")}<button type="submit" id="nexus-legacy-download" class="button primary" ${nexusBrowse.account ? "" : "disabled"}>${icon("import", 17)}<span>Download and add</span></button></div>
+      <div class="dialog-actions">${button("Cancel", "", "close-dialog")}<button type="submit" id="nexus-legacy-download" class="button primary" disabled>${icon("import", 17)}<span>${collection ? "Install modpack" : "Download and add"}</span></button></div>
     </form>`;
+  syncNexusLinkAccount();
   showDialog(dialog);
   dialog.querySelector("#nexus-link").focus();
 }
 
 async function importNexus(form) {
-  const origin = state.page;
+  const origin = currentView();
+  const collectionOnly = form.dataset.collection === "true";
   const fields = new FormData(form);
   const progress = form.querySelector("#nexus-progress");
+  const bar = form.querySelector("#nexus-collection-progress");
   progress.hidden = false;
   progress.textContent = "Checking the Nexus link…";
   let unlisten;
   try {
     unlisten = await window.__TAURI__.event.listen("nexus-progress", ({ payload: [current, total] }) => {
       progress.textContent = `Downloading file ${current} of ${total}…`;
+      if (bar && total > 0) {
+        bar.max = total;
+        bar.value = current - 1;
+        bar.hidden = false;
+      }
     });
-    const result = await api("import_nexus", { link: fields.get("link"), apiKey: null });
+    const result = await api("import_nexus", { link: fields.get("link"), apiKey: null, collectionOnly });
     form.reset();
-    closeDialog(form.closest("dialog"));
+    await closeDialog(form.closest("dialog"));
     if (result.status === "needsApproval") {
       nexusBrowse.approval = { ...result.file, destination: null, update: null };
       showNexusApproval();
     } else {
       await completeImport(result.result, origin);
-      void checkNexusUpdates(true);
+      refreshNexusUpdates(true);
     }
   } finally {
     unlisten?.();
     progress.hidden = true;
+    if (bar) bar.hidden = true;
   }
 }
 
@@ -666,11 +847,23 @@ const actions = {
   ...nexusActions,
   "open-support": openSupport,
   "open-patreon": () => api("open_patreon"),
+  "copy-support-id": async () => {
+    const field = document.querySelector("#support-ticket-id");
+    const status = document.querySelector("#support-copy-status");
+    try {
+      await navigator.clipboard.writeText(field.value);
+      status.textContent = "Request ID copied.";
+    } catch {
+      field.focus({ preventScroll: true });
+      field.select();
+      status.textContent = "The ID is selected and ready to copy.";
+    }
+  },
   "dismiss-support": () => {
     root.querySelector("#theme-toggle")?.focus({ preventScroll: true });
     showSupportNotice(null);
   },
-  "open-nexus": () => openNexusDialog(),
+  "open-nexus": ({ collection }) => openNexusDialog(collection === "true"),
   "edit-profile": ({ key }) => openProfile(key),
   "confirm-mod": ({ key }) => openConfirm("mod", key),
   "confirm-profile": ({ key }) => openConfirm("profile", key),
@@ -680,14 +873,17 @@ const actions = {
     await api(kind === "mod" ? "remove_mod" : "remove_profile", { key });
     closeDialog(document.querySelector("#confirm-dialog"));
     await reload();
-    toast(kind === "mod" ? "Mod removed" : "Modpack deleted");
+    toast(kind === "mod" ? "Mod removed" : "Profile deleted");
   },
   "select-profile": async ({ key }) => {
     await api("select_profile", { key });
     await reload();
+    motion(root.querySelector(".active-profile .profile-mark"), [
+      { transform: "scale(.9)" }, { transform: "scale(1.1)", offset: .62 }, { transform: "scale(1)" },
+    ], 245);
     toast("Launch profile selected");
   },
-  import: ({ kind, pack }) => importPackage(kind, pack === "true"),
+  import: ({ kind }) => importPackage(kind),
   "export-pack": async ({ key }) => {
     const profile = catalog().profiles.find((item) => item.key === key);
     const name = profile.name.replace(/[<>:"/\\|?*]/g, "-").replace(/\.+$/, "");
@@ -766,7 +962,10 @@ async function perform(task, control, pendingText) {
   const label = pendingText && control?.querySelector("span");
   const previousLabel = label?.textContent;
   control?.setAttribute("aria-busy", "true");
-  if (label) label.textContent = pendingText;
+  if (label) {
+    label.textContent = pendingText;
+    control.classList.add("pending-action");
+  }
   const dialogError = control?.closest("dialog")?.querySelector(".dialog-error")
     || document.querySelector("dialog[open] .dialog-error");
   if (dialogError) dialogError.hidden = true;
@@ -777,12 +976,14 @@ async function perform(task, control, pendingText) {
     if (dialogError?.isConnected && dialogError.closest("dialog").open) {
       dialogError.textContent = message;
       dialogError.hidden = false;
+      if (dialogError.closest("#support-dialog")) dialogError.scrollIntoView({ block: "nearest" });
     } else {
       toast(message, true);
     }
   } finally {
     state.busy = false;
     control?.removeAttribute("aria-busy");
+    if (label) control.classList.remove("pending-action");
     if (label && label.textContent === pendingText) label.textContent = previousLabel;
   }
 }
@@ -796,8 +997,13 @@ root.addEventListener("click", (event) => {
     appearance.set(appearance.resolved === "dark" ? "light" : "dark");
     return;
   }
+  if (action === "toggle-scene") {
+    launcherPreferences.set("scenePaused", !launcherPreferences.get("scenePaused"));
+    syncSceneVisibility();
+    return;
+  }
   if (action === "navigate") {
-    go(trigger.dataset.page);
+    go(trigger.dataset.page, trigger.dataset.section);
     return;
   }
   if (action.startsWith("studio-")) {
@@ -833,6 +1039,18 @@ root.addEventListener("error", (event) => {
 root.addEventListener("change", (event) => {
   const field = event.target;
   const mode = field.dataset.choice;
+  const preference = field.dataset.preference;
+  if (preference) {
+    const value = field.type === "checkbox" ? field.checked : field.value;
+    launcherPreferences.set(preference, value);
+    if (preference === "motion" || preference === "scenePaused") syncSceneVisibility();
+    if (preference === "autoNexusUpdates") scheduleNexusUpdates();
+    if (!value && ((preference === "startupReminder" && state.supportNotice === "startup") ||
+      (preference === "gameReminder" && state.supportNotice === "game"))) showSupportNotice(null);
+  }
+  if (field.id === "support-forward") {
+    document.querySelector("#support-submit span").textContent = field.checked ? "Send request" : "Save request";
+  }
   if (mode?.startsWith("studio-")) void perform(() => studio.onChange(field), field);
   if (mode === "nexus-sort") void startNexusSearch(nexusBrowse.draft, field.value);
   if (mode === "theme") appearance.set(field.value);
@@ -902,12 +1120,16 @@ root.addEventListener("submit", (event) => {
     void perform(async () => {
       const fields = new FormData(form);
       const forward = fields.has("forward");
-      const { id, queued } = await api("mock_submit_support", { input: {
-        category: fields.get("category"), email: fields.get("email"), message: fields.get("message"), forward,
-      } });
-      closeDialog(form.closest("dialog"));
-      const status = queued ? "Request saved and queued for delivery" : forward ? "Request saved locally. Delivery could not be queued." : "Request saved locally";
-      toast(`${status} (${id.slice(0, 8)})`, forward && !queued);
+      const delivery = form.elements.forward;
+      if (delivery) delivery.disabled = true;
+      try {
+        const receipt = await api("mock_submit_support", { input: {
+          category: fields.get("category"), email: fields.get("email"), message: fields.get("message"), forward,
+        } });
+        showSupportReceipt(form.closest("dialog"), receipt, forward);
+      } finally {
+        if (delivery?.isConnected) delivery.disabled = false;
+      }
     }, event.submitter, "Saving…");
   }
   if (event.target.matches("#studio-create-form")) {
@@ -950,27 +1172,61 @@ root.addEventListener("submit", (event) => {
       } });
       closeDialog(document.querySelector("#profile-dialog"));
       await reload();
-      toast("Modpack saved");
+      toast("Profile saved");
     }, event.submitter, "Saving…");
   }
 });
 
+function syncSceneVisibility() {
+  const scenePaused = launcherPreferences.get("scenePaused");
+  document.documentElement.toggleAttribute("data-reduced-motion", motionReduced());
+  document.documentElement.toggleAttribute("data-ambient-paused", document.hidden || scenePaused);
+  const control = document.querySelector("#scene-toggle");
+  if (!control) return;
+  control.hidden = motionReduced();
+  const label = scenePaused ? "Resume background animation" : "Pause background animation";
+  if (control.title === label) return;
+  control.title = label;
+  control.setAttribute("aria-label", label);
+  control.innerHTML = icon(scenePaused ? "play" : "pause", 18);
+}
+
 document.addEventListener("visibilitychange", () => {
+  syncSceneVisibility();
   if (!document.hidden && state.page === "logs") void refreshLog().catch(() => {});
   scheduleLog();
 });
+reducedMotion.addEventListener("change", syncSceneVisibility);
+syncSceneVisibility();
 
 root.addEventListener("cancel", (event) => {
   event.preventDefault();
   if (!state.busy) closeDialog(event.target);
 }, true);
 
-async function start() {
+function showStartup(animate) {
+  if (!animate || motionReduced() || !launcherPreferences.get("startupIntro")) {
+    root.innerHTML = '<div class="startup" role="status">Loading Juniboot…</div>';
+    return;
+  }
+  root.innerHTML = `<section class="startup-splash" role="status" aria-live="polite">
+    <div class="startup-landscape" aria-hidden="true"></div>
+    <div class="startup-content">
+      <div class="startup-emblem" aria-hidden="true"><i></i><i></i>
+        <div class="startup-tile"><img src="assets/mark.png" width="58" height="58" alt=""></div>
+      </div>
+      <div class="startup-wordmark"><h1>Juniboot</h1><p>Loading profiles…</p></div>
+    </div>
+  </section>`;
+  return root.querySelector(".startup-wordmark").getAnimations?.()[0]?.finished.catch(() => {});
+}
+
+async function start(animate = true) {
   if (!window.__TAURI__) {
     root.innerHTML = '<div class="startup"><img src="assets/mark.png" width="48" height="48" alt=""><h1>Juniboot</h1><p>Open the Juniboot desktop app to use the launcher.</p></div>';
     return;
   }
-  root.innerHTML = '<div class="startup" role="status">Loading Juniboot…</div>';
+  const intro = showStartup(animate);
   try {
     state.listen ??= await window.__TAURI__.event.listen("launch-status", ({ payload }) => updateStatus(payload));
     state.listenSupport ??= await window.__TAURI__.event.listen("support-reminder", () => showSupportNotice("startup"));
@@ -978,16 +1234,16 @@ async function start() {
     state.listenNexusProgress ??= await window.__TAURI__.event.listen("nexus-file-progress", ({ payload }) => showNexusProgress(payload));
     const [status, data] = await Promise.all([api("launch_status"), api("snapshot")]);
     if (state.status.phase === "idle") state.status = status;
+    if (intro) await intro;
     state.data = data;
     render();
     applyAppearance();
-    enterPage();
+    activatePage();
     void checkNexusLink();
-    void checkNexusUpdates();
-    state.nexusUpdateTimer ??= setInterval(() => { if (!document.hidden) void checkNexusUpdates(); }, 30 * 60 * 1000);
+    scheduleNexusUpdates();
   } catch (error) {
     root.innerHTML = `<div class="startup"><h1>Juniboot</h1><p>${esc(error?.message || error)}</p>${button("Retry", "refresh", "retry")}</div>`;
-    actions.retry = () => start();
+    actions.retry = () => start(false);
   }
 }
 

@@ -38,3 +38,40 @@ const appearance = (() => {
     },
   };
 })();
+
+const launcherPreferences = (() => {
+  const key = "juniboot.launcher-preferences";
+  const defaults = {
+    motion: "system", scenePaused: false, startupIntro: true, startPage: "home",
+    startupReminder: true, gameReminder: true, autoNexusUpdates: true,
+    defaultLoader: "juniboot", separateSaves: false,
+  };
+  const choices = {
+    motion: ["system", "reduced"],
+    startPage: ["home", "mods", "profiles", "logs"],
+    defaultLoader: ["juniboot", "compatible", "smapi"],
+  };
+  const valid = (name, value) => choices[name]?.includes(value) ?? (typeof defaults[name] === "boolean" && typeof value === "boolean");
+  const values = { ...defaults };
+
+  try {
+    values.scenePaused = localStorage.getItem("juniboot.scene-paused") === "true";
+    const saved = JSON.parse(localStorage.getItem(key)) || {};
+    for (const name of Object.keys(defaults)) {
+      if (valid(name, saved[name])) values[name] = saved[name];
+    }
+  } catch {
+    // Keep defaults if storage is unavailable or the saved preferences are invalid.
+  }
+
+  return {
+    get: (name) => values[name],
+    set(name, value) {
+      if (!Object.hasOwn(defaults, name) || !valid(name, value)) return;
+      values[name] = value;
+      try { localStorage.setItem(key, JSON.stringify(values)); } catch {
+        // The current session can still use the new preference.
+      }
+    },
+  };
+})();

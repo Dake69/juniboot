@@ -2,7 +2,7 @@
 
 ## Support and local event logs
 
-Open **Settings → Juniboot data → Open data folder**. To enable the Patreon button, add a `support.json` file there with a `patreonUrl` field containing your HTTPS Patreon page, then restart Juniboot. Keep this file in the launcher’s data folder so the link stays outside the source checkout.
+Open **Settings → Data & support → Open data folder**. To enable the Patreon button, add a `support.json` file there with a `patreonUrl` field containing your HTTPS Patreon page, then restart Juniboot. Keep this file in the launcher’s data folder so the link stays outside the source checkout.
 
 For release builds, set `JUNIBOOT_DEFAULT_PATREON_URL` to a public Patreon page before building the launcher. A `patreonUrl` in `support.json` takes precedence.
 

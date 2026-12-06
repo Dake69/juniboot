@@ -1,19 +1,19 @@
 # Juniboot
 
-Juniboot is a desktop launcher and experimental mod loader for Stardew Valley 1.6. It manages local modpacks and builds a playable copy of the game for each Juniboot profile. Start with an installed copy of Stardew Valley.
+Juniboot is a desktop launcher and experimental mod loader for Stardew Valley 1.6. Install mods and modpacks, then use launch profiles to choose what each playthrough loads. Start with an installed copy of Stardew Valley.
 
-![Juniboot home screen in the light theme, showing the Play button and the My Farm modpack](docs/screenshots/launcher-home.png)
+![Juniboot Home in the light theme with the My Farm launch profile selected](docs/screenshots/launcher-home.png)
 
-## Play a modpack
+## Play with mods
 
 1. Open the packaged Juniboot app in `dist/` on macOS Apple Silicon or [build the launcher from source](#build-the-launcher-from-source). Juniboot searches your Steam libraries for the game. If Home shows **Game not found**, open **Settings**, choose the game folder, and click **Save path**.
-2. Open **Mods** and click **Folder**, **Import archive**, or **Nexus Mods**. Juniboot packages use `juniboot.json`. SMAPI packages use `manifest.json`.
-3. Open **Modpacks** and click **New modpack**. Choose a loader, select compatible packages, and click **Save modpack**. On macOS and Linux, **Separate saves** gives the profile its own save directory.
-4. On **Home**, choose the pack under **Launch profile** and click **Play**. The first Juniboot launch prepares the local build. Open **Log** to follow progress or diagnose a launch failure.
+2. To install a group of mods together, open **Mods → Modpacks**. Download a Nexus collection by link or import a modpack archive. Juniboot selects the launch profile created for the pack and enables the included mods.
+3. To assemble your own setup, add packages through **Mods → Library** or **Mods → Browse mods**. In **Profiles → New profile**, choose a loader, enable the mods you want, and click **Save profile**. On macOS and Linux, **Separate saves** gives the profile its own save directory.
+4. On **Home**, choose the setup under **Launch profile** and click **Play**. The first Juniboot launch prepares the local build. Open **Log** to follow progress or diagnose a launch failure.
 
-![The English modpack editor in the dark theme with two selected mods and Separate saves enabled](docs/screenshots/modpack-editor.png)
+![Launch profile editor in the dark theme with two mods and Separate saves enabled](docs/screenshots/modpack-editor.png)
 
-The launcher screenshots show a sample catalog. Use the theme button or **Settings → Appearance** to select a light, dark, or system theme.
+The launcher screenshots show a sample catalog. In **Settings**, choose the theme and motion level, set the opening page, and control startup animation and support reminders. **Mods & profiles** has the automatic Nexus update switch and defaults for new profiles. Use **Data & support** to open logs or save a support request with a copyable ID.
 
 ## Launch modes
 
@@ -30,16 +30,16 @@ Existing **SMAPI (bundled)** profiles use the included SMAPI 4.5.2 runtime. Impo
 
 ## Browse and download from Nexus Mods
 
-Open **Nexus Mods** in the sidebar to browse the public Stardew Valley catalog. Search by mod name, choose a sort order, and page through the results. Open **Files** to choose a main, optional, or older file. **Download and add** adds a compatible ZIP or 7z package to the library. **Save file** keeps the original download in a folder you choose.
+Open **Mods → Browse mods** to browse the public Stardew Valley catalog from Nexus Mods. Search by mod name, choose a sort order, and page through the results. Open **Files** to choose a main, optional, or older file. **Download and add** adds a compatible ZIP or 7z package to the library. **Save file** keeps the original download in a folder you choose.
 
 **Download** picks the newest stable main file when Nexus supplies comparable versions. In **Mods**, Juniboot checks linked packages when the launcher starts and periodically while it is open. **Check for updates** refreshes the check on demand. A linked package comes from a Juniboot Nexus download or declares a single `Nexus:<id>` update key in its manifest. The public catalog can flag a newer mod release before you connect. Connecting lets Juniboot check for a suitable file for your installed variant.
 
-Select **Update** and confirm the update. Juniboot switches the selected modpack if it uses that version. It keeps older versions and other modpacks available. For a newly staged SMAPI version, Juniboot carries over the previous `config.json` for that profile. Restart Stardew to load the updated version.
+Select **Update** and confirm the update. Juniboot switches the selected launch profile if it uses that version. It keeps older versions and other profiles available. For a newly staged SMAPI version, Juniboot carries over the previous `config.json` for that profile. Restart Stardew to load the updated version.
 
 Connect with a personal key from your [Nexus Mods API settings](https://www.nexusmods.com/users/myaccount?tab=api) to list files and download inside Juniboot. The connection lasts until you disconnect or quit. If you start Juniboot with `JUNIBOOT_NEXUS_API_KEY` set, leave the key field blank when connecting.
 
 - Juniboot requests a signed link through the official Nexus API. If the legacy endpoint declines direct access, Juniboot checks the newer endpoint for author-enabled direct downloads. Premium accounts and eligible files can download within the launcher. If Nexus requires approval, expand **Approve download on Nexus** and choose **Mod Manager Download**. The macOS app accepts Stardew Valley `nxm://` links when Juniboot is the browser's handler. [Nexus Mods API schema](https://github.com/Nexus-Mods/Vortex/blob/master/packages/nexus-api-v3/schema/openapi.yaml)
-- **Import from link** accepts a Stardew Valley mod page, file URL, manager link, or collection URL. Collection import downloads the required Nexus-hosted files from the chosen revision and creates a modpack. Automatic collection downloads require Premium. Add optional files and apply Vortex-specific settings manually. Collections with required external files or bundled assets report that requirement before importing.
+- **Mods → Modpacks → Download collection** installs the required Nexus-hosted files from a collection revision together. Automatic collection downloads require Premium. Add optional files and apply Vortex-specific settings manually. Collections with required external files or bundled assets report that requirement before importing. **Import from link** under **Browse mods** accepts mod pages, file URLs, manager links, and collection links.
 - Juniboot imports ZIP and 7z packages. Add any dependencies of standalone mods to the same profile.
 
 ## Local game builds
@@ -48,7 +48,7 @@ A Juniboot profile produces a playable copy of your installed game. The baker wr
 
 Juniboot profiles show a short pixel-art opening with a seed and sprout. Click or press **Esc** to skip it.
 
-To find a build, select **Settings → Open data folder**, then look under `profiles/<id>/builds/`. You can open the generated game on its own. Launcher-managed sessions apply your profile's settings and save isolation when available. Builds contain files from your installed game and are intended for local use. [Build and launch guide](docs/builds.md)
+To find a build, select **Settings → Data & support → Open data folder**, then look under `profiles/<id>/builds/`. You can open the generated game on its own. Launcher-managed sessions apply your profile's settings and save isolation when available. Builds contain files from your installed game and are intended for local use. [Build and launch guide](docs/builds.md)
 
 ## In-game controls
 

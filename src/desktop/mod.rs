@@ -256,8 +256,12 @@ async fn choose_path(
         let picker = app.dialog().file();
         let selection = match kind.as_str() {
             "folder" => picker.set_title("Choose a folder").blocking_pick_folder(),
-            "zip" => picker
-                .set_title("Import a mod archive")
+            "zip" | "pack" => picker
+                .set_title(if kind == "pack" {
+                    "Import a modpack archive"
+                } else {
+                    "Import a mod archive"
+                })
                 .add_filter("Mod archives", &["zip", "7z"])
                 .blocking_pick_file(),
             "export" => picker
@@ -383,6 +387,7 @@ async fn import_nexus(
     state: AppState<'_>,
     link: String,
     api_key: Option<String>,
+    collection_only: Option<bool>,
 ) -> UiResult<NexusDownload> {
     let state = Arc::clone(&state);
     worker(move || {
@@ -392,9 +397,14 @@ async fn import_nexus(
                 .nexus_client()
                 .or_else(|_| nexus::Nexus::with_credentials(None))?,
         };
-        let source = nexus::import(&link, &client, |current, total| {
-            let _ = app.emit("nexus-progress", [current, total]);
-        })?;
+        let source = nexus::import(
+            &link,
+            &client,
+            collection_only.unwrap_or(false),
+            |current, total| {
+                let _ = app.emit("nexus-progress", [current, total]);
+            },
+        )?;
         match source {
             nexus::LinkImport::Ready(source) => Ok(NexusDownload::Imported {
                 result: state.import(source, false)?,
@@ -602,6 +612,9 @@ async fn nexus_open(section: String, mod_id: Option<u32>, file_id: Option<u32>) 
             ("key", None, None) => "https://www.nexusmods.com/users/myaccount?tab=api".to_owned(),
             ("catalog", None, None) => {
                 "https://www.nexusmods.com/games/stardewvalley/mods".to_owned()
+            }
+            ("collections", None, None) => {
+                "https://www.nexusmods.com/games/stardewvalley/collections".to_owned()
             }
             ("mod", Some(id), None) if id > 0 => {
                 format!("https://www.nexusmods.com/stardewvalley/mods/{id}?tab=files")

@@ -2,15 +2,15 @@
 
 ## Build from the launcher
 
-Choose a Juniboot modpack and click Play. A first build copies the installed game and validates the entire selected profile. It compiles PNG replacements into XNB resources and writes them into the copy. It also integrates the selected mod entry assemblies and their startup plan. Future launches reuse a matching build.
+Choose a Juniboot launch profile and click Play. A first build copies the installed game and validates the entire selected profile. It compiles PNG replacements into XNB resources and writes them into the copy. It also integrates the selected mod entry assemblies and their startup plan. Future launches reuse a matching build.
 
 Use Settings to open Juniboot's storage folder. Generated games live in `profiles/<id>/builds/<fingerprint>/`. On macOS, each build contains a local `Stardew Valley.app` bundle. Windows and Linux builds contain the game's native executable in the `Stardew Valley` directory. A changed installation, launcher runtime, or package produces a new build. The fingerprint uses file paths, sizes, and modification times for the installation and staged package files. Previewing a package change with the same version requires updating the actual files in the staged profile or importing a new package version.
 
 Keep the original installation as the input for later builds. The launcher keeps successful older builds in the profile's `builds` directory. After closing the game, you can delete a generated build you no longer use. The next launch recreates it if needed. The mod library, profile settings, and isolated saves live outside that directory. Your original Steam installation remains available for regular launches and updates.
 
-On macOS and Linux, enable save isolation in the modpack settings to keep XDG data and config under that profile. Opening a generated game directly uses the normal save locations unless you set the XDG environment yourself. A launcher-managed session uses `profiles/<id>/mod-settings.json` for Juniboot Control. A standalone game uses `Juniboot/mod-settings.json` next to the game executable.
+On macOS and Linux, enable **Separate saves** in the profile editor to keep XDG data and config under that profile. Opening a generated game directly uses the normal save locations unless you set the XDG environment yourself. A launcher-managed session uses `profiles/<id>/mod-settings.json` for Juniboot Control. A standalone game uses `Juniboot/mod-settings.json` next to the game executable.
 
-The ZIP exported from Modpacks contains the selected packages and profile metadata. Keep generated game builds local because they contain original game files.
+In **Profiles**, use **Export as modpack** to write a ZIP containing the selected packages and profile metadata. Keep generated game builds local because they contain original game files.
 
 ## Launch a Juniboot compatibility profile
 
@@ -35,7 +35,7 @@ python3 tests/game-lifecycle/smoke.py \
 
 ## Launch a SMAPI profile
 
-Choose **SMAPI (bundled)** as the modpack loader. Import a mod's original ZIP or folder and enable it along with its dependencies. Content packs need their corresponding loader mod, such as Content Patcher, in the same profile. SMAPI reads the original manifests and handles dependency order and load errors.
+Choose **SMAPI (bundled)** as the profile's loader. Import a mod's original ZIP or folder and enable it along with its dependencies. Content packs need their corresponding loader mod, such as Content Patcher, in the same profile. SMAPI reads the original manifests and handles dependency order and load errors.
 
 The first launch prepares a copy of the selected Stardew installation under `smapi-builds/` in Juniboot's data folder. Profiles using that installation share the game copy and each profile has its own enabled packages. **Separate saves** continues to set profile-specific XDG paths on macOS and Linux. Use **Log** to see SMAPI's startup and mod diagnostics. The bundled runtime is SMAPI 4.5.2 for Stardew 1.6.14 or later. [SMAPI release](https://github.com/Pathoschild/SMAPI/releases/tag/4.5.2)
 

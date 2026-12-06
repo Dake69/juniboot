@@ -704,11 +704,16 @@ pub(super) enum LinkImport {
 pub(super) fn import(
     link: &str,
     nexus: &Nexus,
+    collection_only: bool,
     progress: impl Fn(usize, usize),
 ) -> Result<LinkImport> {
     let target = Target::parse(link)?;
     match target {
         Target::Mod { id, file, ticket } => {
+            ensure!(
+                !collection_only,
+                "Paste a Stardew Valley collection link to install a modpack"
+            );
             let file = match file {
                 Some(file) => file,
                 None => nexus.main_file(id)?,
@@ -995,6 +1000,25 @@ mod tests {
         );
         assert!(
             manager_file("nxm://skyrim/mods/3753/files/555?key=fixture&expires=1000").is_none()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn collection_installer_rejects_a_standalone_mod_link() -> Result<()> {
+        let client = Nexus::new(None)?;
+        let error = import(
+            "https://www.nexusmods.com/stardewvalley/mods/3753?file_id=123",
+            &client,
+            true,
+            |_, _| panic!("a standalone mod must not start downloading"),
+        )
+        .err()
+        .context("expected a collection link error")?;
+        assert!(
+            error
+                .to_string()
+                .contains("collection link to install a modpack")
         );
         Ok(())
     }

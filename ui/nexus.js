@@ -13,11 +13,12 @@ const nexusDate = new Intl.DateTimeFormat("en-US", { dateStyle: "medium" });
 const nexusSorts = [["endorsed", "Most endorsed"], ["updated", "Recently updated"],
   ["newest", "Newest"], ["downloads", "Most downloaded"]];
 
-function nexusPage() {
+function nexusCatalog() {
   return `
-    ${pageHeading("Nexus Mods", `<span id="nexus-account-action">${nexusAccountAction()}</span>` +
-      button("Import from link", "import", "open-nexus"))}
-    <section class="panel nexus-library" aria-label="Stardew Valley mod catalog">
+    <div class="section-head mods-toolbar"><h2 id="catalog-heading">Nexus Mods catalog</h2><div class="actions">
+      <span id="nexus-account-action">${nexusAccountAction()}</span>
+      ${button("Import from link", "import", "open-nexus")}</div></div>
+    <section class="panel nexus-library" aria-labelledby="catalog-heading">
       <form class="nexus-controls" id="nexus-search-form">
         <label class="search-field">${icon("search", 19)}<input id="nexus-search" name="query" type="search"
           maxlength="100" aria-label="Search mod names" placeholder="Search Stardew Valley mods…" value="${esc(nexusBrowse.draft)}"></label>
@@ -36,14 +37,15 @@ function nexusAccountAction() {
 }
 
 function nexusResults() {
-  const { items, total, page, cursor, loading, error } = nexusBrowse;
+  const { items, total, page, cursor, error } = nexusBrowse;
+  const loading = !nexusBrowse.opened || nexusBrowse.loading;
   const first = page * 24 + 1;
   const label = loading ? "Loading mods…" : error ? "Nexus Mods catalog"
     : total ? `${nexusNumber.format(first)}–${nexusNumber.format(first + items.length - 1)} of ${nexusNumber.format(total)} mods` : "No matching mods";
   return `<div class="nexus-results-head">
       <h2 tabindex="-1" id="nexus-results-heading" aria-live="polite">${label}</h2>
       ${button("Browse on Nexus", "", "nexus-open", 'data-section="catalog"', "quiet")}
-    </div>${loading ? '<p class="nexus-message">Reading the Nexus Mods catalog…</p>'
+    </div>${loading ? '<div class="nexus-message"><div class="catalog-loading" aria-hidden="true"></div><p>Reading the Nexus Mods catalog…</p></div>'
     : error ? `<div class="nexus-message" role="alert"><p>${esc(error)}</p>${button("Retry", "refresh", "nexus-retry")}</div>`
       : items.length ? `<ul class="nexus-list">${items.map(nexusRow).join("")}</ul>`
         : '<p class="nexus-message">Try another mod name or clear the search.</p>'}
@@ -71,7 +73,10 @@ function nexusRow(item) {
 
 function updateNexusResults() {
   const results = document.querySelector("#nexus-results");
-  if (results) results.innerHTML = nexusResults();
+  if (results) {
+    results.innerHTML = nexusResults();
+    motion(results.querySelector(".nexus-list"), [{ opacity: .6 }, { opacity: 1 }], 190);
+  }
   const account = document.querySelector("#nexus-account-action");
   if (account && account.innerHTML !== nexusAccountAction()) account.innerHTML = nexusAccountAction();
 }
@@ -102,12 +107,14 @@ async function loadNexusPage(page, focus = false) {
 async function enterNexus() {
   if (nexusBrowse.opened) return;
   nexusBrowse.opened = true;
+  nexusBrowse.loading = true;
   try {
     nexusBrowse.account = await api("nexus_status");
   } catch (error) {
     toast(error, true);
   }
   if (!nexusBrowse.request) await loadNexusPage(0);
+  else updateNexusResults();
 }
 
 function startNexusSearch(query, sort) {
@@ -115,8 +122,16 @@ function startNexusSearch(query, sort) {
   return loadNexusPage(0);
 }
 
-function openNexusAccount() {
+function openNexusAccount(trigger) {
   const dialog = document.querySelector("#nexus-account-dialog");
+  const linkForm = trigger?.closest("#nexus-form");
+  if (linkForm) {
+    dialog.addEventListener("close", () => {
+      if (trigger.isConnected) return;
+      const target = linkForm.querySelector("#nexus-legacy-account button") || linkForm.elements.link;
+      target.focus({ preventScroll: true });
+    }, { once: true });
+  }
   const { account } = nexusBrowse;
   dialog.innerHTML = `<form id="nexus-account-form">
     <div class="dialog-head"><h2 id="nexus-account-heading">${account ? "Nexus Mods account" : "Connect Nexus Mods"}</h2>${iconButton("Close", "close", "close-dialog")}</div>
@@ -134,27 +149,30 @@ function openNexusAccount() {
   showDialog(dialog);
 }
 
-function nexusLegacyAccount() {
-  return nexusBrowse.account ? `<p>Nexus account connected · ${esc(nexusBrowse.account.name)}</p>`
+function syncNexusLinkAccount() {
+  const form = document.querySelector("#nexus-form");
+  if (!form) return;
+  const { account } = nexusBrowse;
+  const collection = form.dataset.collection === "true";
+  form.querySelector("#nexus-legacy-account").innerHTML = account
+    ? `<p>Nexus account · ${esc(account.name)} · ${account.isPremium ? "Premium" : "Free"}</p>
+      ${collection && !account.isPremium ? button("Manage Nexus account", "settings", "nexus-account", "", "quiet") : ""}`
     : button("Connect Nexus to download", "", "nexus-account");
+  form.querySelector("#nexus-legacy-download").disabled = !account || (collection && !account.isPremium);
 }
 
 async function updateNexusAccount(account) {
   nexusBrowse.account = account;
   nexusBrowse.history = [null];
   updateNexusResults();
-  const legacy = document.querySelector("#nexus-legacy-account");
-  if (legacy) {
-    legacy.innerHTML = nexusLegacyAccount();
-    document.querySelector("#nexus-legacy-download").disabled = !account;
-  }
+  syncNexusLinkAccount();
   if (document.querySelector("#nexus-ticket-dialog").open && nexusBrowse.approval) {
     showNexusApproval();
   } else if (document.querySelector("#nexus-files-dialog").open && nexusBrowse.selected) {
     await showNexusFiles(nexusBrowse.selected, nexusBrowse.intent, nexusBrowse.update);
   }
   if (nexusBrowse.opened) void loadNexusPage(0);
-  void checkNexusUpdates(true);
+  refreshNexusUpdates(true);
 }
 
 async function connectNexus(form) {
@@ -215,7 +233,7 @@ async function showNexusFiles(item, intent = "files", update = null) {
         ? `<p>${update ? "Compatible update" : "Latest main version"} <strong>${esc(recommended.version || recommended.name)}</strong>${canImport ? "" : ". You can save this file separately."}</p>`
         : `<p>${update ? "Nexus did not list a compatible update for this variant." : "Nexus did not list a main file. Choose a file below."}</p>`;
       const updateAction = update && canImport
-        ? `<p>${update.profile ? "The new version will be enabled in the selected modpack." : "The new version will be added to your library."} The previous version will remain in your library.</p>`
+        ? `<p>${update.profile ? "The new version will be enabled in the selected profile." : "The new version will be added to your library."} The previous version will remain in your library.</p>`
           + button("Download update", "import", "nexus-apply-update", `data-file="${recommended.fileId}"`, "primary") : "";
       dialog.querySelector("#nexus-file-list").innerHTML = recommendation + updateAction + nexusFileList(files, recommended?.fileId);
       if (intent === "latest" && canImport) {
@@ -295,12 +313,12 @@ async function downloadNexusFile(request, managerLink = null) {
   if (response.status === "imported") {
     if (request.update) {
       await reload();
-      toast(request.update.profile ? "Mod updated in the selected modpack" : "New version added to your library");
+      toast(request.update.profile ? "Mod updated in the selected profile" : "New version added to your library");
     } else {
       await reload();
       toast(response.result.added ? "Mod added to your library" : "This version is already in your library");
     }
-    void checkNexusUpdates(true);
+    refreshNexusUpdates(true);
   }
   if (response.status === "saved") toast("File saved");
 }
@@ -338,7 +356,7 @@ function chooseNexusFile(modId, fileId) {
 }
 
 const nexusActions = {
-  "nexus-account": () => openNexusAccount(),
+  "nexus-account": (_, trigger) => openNexusAccount(trigger),
   "nexus-disconnect": async () => {
     await api("nexus_disconnect");
     closeDialog(document.querySelector("#nexus-account-dialog"));
@@ -396,6 +414,20 @@ function nexusUpdateStatus() {
   if (report.items.length) return `${report.items.length} updates available`;
   if (report.failed) return "Some versions could not be checked. Try again later.";
   return report.checked ? "Your linked mods are up to date" : "Update checks are available for mods linked to Nexus";
+}
+
+function refreshNexusUpdates(force = false) {
+  if (launcherPreferences.get("autoNexusUpdates")) void checkNexusUpdates(force);
+}
+
+function scheduleNexusUpdates() {
+  clearInterval(state.nexusUpdateTimer);
+  state.nexusUpdateTimer = null;
+  if (!launcherPreferences.get("autoNexusUpdates")) return;
+  refreshNexusUpdates();
+  state.nexusUpdateTimer = setInterval(() => {
+    if (!document.hidden) refreshNexusUpdates();
+  }, 30 * 60 * 1000);
 }
 
 async function checkNexusUpdates(force = false) {

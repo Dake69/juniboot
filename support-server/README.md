@@ -32,7 +32,7 @@ The database defaults to `data/reports.sqlite3`. With Telegram credentials left 
 
 ## Connect a launcher
 
-In **Settings → Juniboot data → Open data folder**, add a `reporting` object to `support.json` and restart the launcher. Keep any existing `patreonUrl` field.
+In **Settings → Data & support → Open data folder**, add a `reporting` object to `support.json` and restart the launcher. Keep any existing `patreonUrl` field.
 
 ```json
 {
