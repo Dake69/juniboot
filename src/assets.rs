@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{BufReader, BufWriter, Cursor, Read, Write};
@@ -225,40 +226,53 @@ fn valid_header(data: &[u8]) -> bool {
         && u32::from_le_bytes(data[6..10].try_into().unwrap()) as usize == data.len()
 }
 
-fn texture_dimensions(data: &[u8]) -> Result<(u32, u32)> {
+fn xnb_body(data: &[u8], header_only: bool) -> Result<Cow<'_, [u8]>> {
     ensure!(valid_header(data), "base asset has an invalid XNB header");
-    let decoded;
-    let body = if data[5] & 0x80 != 0 {
-        let prefix = data.get(14..).context("incomplete LZX header")?;
-        let (header, bytes) = if prefix.first() == Some(&0xff) {
-            let header = prefix.get(1..5).context("incomplete LZX block header")?;
-            (header, &prefix[5..])
-        } else {
-            let header = prefix.get(..2).context("incomplete LZX block header")?;
-            (header, &prefix[2..])
-        };
-        let frame_size = if header.len() == 4 {
-            u16::from_be_bytes([header[0], header[1]]) as usize
+    if data[5] & 0x80 == 0 {
+        ensure!(data[5] & 0x40 == 0, "LZ4 base XNB assets are unsupported");
+        return Ok(Cow::Borrowed(&data[10..]));
+    }
+
+    let length = data.get(10..14).context("incomplete LZX header")?;
+    let length = u32::from_le_bytes(length.try_into()?) as usize;
+    ensure!((1..=MAX_FILE).contains(&length), "invalid LZX output size");
+    let mut input = &data[14..];
+    let mut decoder = Lzxd::new(WindowSize::KB64);
+    let mut decoded = Vec::with_capacity(if header_only {
+        length.min(32768)
+    } else {
+        length
+    });
+    while decoded.len() < length {
+        let frame_size = if input.first() == Some(&0xff) {
+            let header = input.get(1..3).context("incomplete LZX frame size")?;
+            input = &input[3..];
+            u16::from_be_bytes(header.try_into()?) as usize
         } else {
             32768
         };
-        let size = u16::from_be_bytes(header[header.len() - 2..].try_into().unwrap()) as usize;
+        let size = input.get(..2).context("incomplete LZX block header")?;
+        let size = u16::from_be_bytes(size.try_into()?) as usize;
+        input = &input[2..];
         ensure!(
-            frame_size > 0 && frame_size <= 32768,
+            (1..=32768.min(length - decoded.len())).contains(&frame_size) && size > 0,
             "invalid LZX frame size"
         );
-        let input = bytes.get(..size).context("incomplete LZX block")?;
-        let mut decoder = Lzxd::new(WindowSize::KB64);
-        decoded = decoder
-            .decompress_next(input, frame_size)
-            .map_err(|error| anyhow::anyhow!("could not decode the base XNB header: {error:?}"))?
-            .to_vec();
-        decoded.as_slice()
-    } else {
-        ensure!(data[5] & 0x40 == 0, "LZ4 base XNB assets are unsupported");
-        &data[10..]
-    };
+        let frame = input.get(..size).context("incomplete LZX block")?;
+        let bytes = decoder
+            .decompress_next(frame, frame_size)
+            .map_err(|error| anyhow::anyhow!("could not decode an XNB LZX frame: {error:?}"))?;
+        ensure!(bytes.len() == frame_size, "unexpected XNB LZX output size");
+        decoded.extend_from_slice(bytes);
+        input = &input[size..];
+        if header_only {
+            break;
+        }
+    }
+    Ok(Cow::Owned(decoded))
+}
 
+fn xnb_root(body: &[u8]) -> Result<(&[u8], Cursor<&[u8]>)> {
     let mut reader = Cursor::new(body);
     let count = read_7bit(&mut reader)?;
     ensure!((1..=64).contains(&count), "invalid XNB reader table");
@@ -275,23 +289,40 @@ fn texture_dimensions(data: &[u8]) -> Result<(u32, u32)> {
     let shared = read_7bit(&mut reader)?;
     let root = read_7bit(&mut reader)?;
     ensure!(
-        shared == 0
-            && root > 0
-            && readers.get(root - 1).is_some_and(|kind| {
-                *kind == READER.as_bytes()
-                    || kind
-                        .strip_prefix(READER.as_bytes())
-                        .is_some_and(|rest| rest.starts_with(b","))
-            }),
+        shared == 0 && root > 0,
+        "XNB asset requires shared resources or has no root"
+    );
+    let kind = *readers.get(root - 1).context("invalid XNB root reader")?;
+    Ok((kind, reader))
+}
+
+fn texture_raw(body: &[u8]) -> Result<(u32, u32, u32, Cursor<&[u8]>)> {
+    let (kind, mut reader) = xnb_root(body)?;
+    ensure!(
+        kind == READER.as_bytes()
+            || kind
+                .strip_prefix(READER.as_bytes())
+                .is_some_and(|rest| rest.starts_with(b",")),
         "base asset is not a standalone Texture2D"
     );
     let mut header = [0; 12];
     reader.read_exact(&mut header)?;
     Ok((
+        u32::from_le_bytes(header[..4].try_into().unwrap()),
         u32::from_le_bytes(header[4..8].try_into().unwrap()),
         u32::from_le_bytes(header[8..12].try_into().unwrap()),
+        reader,
     ))
 }
+
+fn texture_dimensions(data: &[u8]) -> Result<(u32, u32)> {
+    let body = xnb_body(data, true)?;
+    let (_, width, height, _) = texture_raw(&body)?;
+    Ok((width, height))
+}
+
+#[cfg(feature = "desktop")]
+pub(crate) mod farmer_portrait;
 
 fn read_7bit(reader: &mut impl Read) -> Result<usize> {
     let mut value = 0usize;

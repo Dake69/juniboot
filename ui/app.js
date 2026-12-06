@@ -66,6 +66,7 @@ const pages = {
   studio: ["Mod Studio", "edit"],
   logs: ["Log", "terminal"],
   settings: ["Settings", "settings"],
+  farm: ["Farm profile", "profile"],
 };
 const modSections = { library: ["Library", "puzzle"], browse: ["Browse mods", "search"], packs: ["Modpacks", "layers"] };
 const state = {
@@ -147,7 +148,11 @@ function mount() {
           <div class="nav-block">${["home", "mods", "profiles", "studio"].map(navItem).join("")}</div>
           <div class="nav-block secondary">${["logs", "settings"].map(navItem).join("")}</div>
         </nav>
-        <span class="version">Juniboot 0.6.2</span>
+        <div class="sidebar-foot">
+          <button type="button" class="nav-item sidebar-profile" id="sidebar-farm-profile"
+            data-action="navigate" data-page="farm" aria-label="Farm profile" title="Farm profile">${farmSidebarIdentity()}</button>
+          <span class="version">Juniboot 0.6.2</span>
+        </div>
       </aside>
       <main>
         <header class="topbar">
@@ -180,8 +185,10 @@ function mount() {
 }
 
 function render() {
+  if (!state.data) return;
   if (!root.querySelector("main")) mount();
   const main = root.querySelector("main");
+  main.dataset.page = state.page;
   const content = main.querySelector(".content");
   const previousScroll = main.scrollTop;
   const focused = content.contains(document.activeElement) ? document.activeElement : null;
@@ -210,6 +217,8 @@ function render() {
   syncStatus();
   syncSupportNotice();
   syncAppearance();
+  loadFarmProfile();
+  loadFarmScene();
 }
 
 function navItem(key) {
@@ -405,6 +414,8 @@ function settingsPage() {
   return `
     ${pageHeading("Settings")}
     <div class="settings-grid">
+      ${accountSettings()}
+      ${farmProfilePanel()}
       <section class="panel settings-panel" aria-labelledby="appearance-heading">
         ${settingHeader("appearance-heading", "Appearance", "sun")}
         ${settingSelect("theme", "Theme", [["system", "System"], ["light", "Light"], ["dark", "Dark"]])}
@@ -467,11 +478,16 @@ function logsPage() {
     </section>`;
 }
 
-const views = { home: dashboard, mods: modsPage, profiles: profilesPage, studio: studio.view, logs: logsPage, settings: settingsPage };
+const views = {
+  home: dashboard, mods: modsPage, profiles: profilesPage, studio: studio.view, logs: logsPage, settings: settingsPage,
+  farm: () => farmProfilePanel(false),
+};
 
 function syncStatus() {
   const status = document.querySelector("#system-status");
   if (!status) return;
+  const renderFarm = document.querySelector('[data-action="farm-render"]');
+  if (renderFarm) renderFarm.disabled = isRunning();
   let label = state.data.install ? "Game found" : "Game not found";
   let graphic = state.data.install ? "check" : "search";
   const phase = state.status.phase;
@@ -697,7 +713,9 @@ function openConfirm(kind, key) {
 }
 
 async function reload() {
-  state.data = await api("snapshot");
+  const data = await api("snapshot");
+  if (!state.data) return;
+  state.data = data;
   render();
 }
 
@@ -711,6 +729,7 @@ function go(page, section = state.modsSection) {
   state.page = page;
   if (page === "mods") state.modsSection = section;
   render();
+  if ((page === "settings" || page === "farm") && farmProfileData === null) loadFarmProfile(true);
   if (!sectionOnly) root.querySelector("main").scrollTop = 0;
   activatePage(sectionOnly);
   if (sectionOnly && fromSection) {
@@ -726,6 +745,7 @@ function activatePage(sectionOnly = false) {
   if (page === "logs") void refreshLog().catch((error) => toast(error, true));
   if (page === "mods" && modsSection === "browse") void enterNexus();
   if (page === "mods" && modsSection === "library") refreshNexusUpdates();
+  if (page === "settings") void loadLauncherAccount();
   if (page === "studio") void studio.enter();
   scheduleLog();
 }
@@ -750,7 +770,7 @@ async function refreshLog() {
 
 function scheduleLog() {
   clearTimeout(state.logTimer);
-  if (state.page !== "logs" || document.hidden || !isRunning()) return;
+  if (!state.data || state.page !== "logs" || document.hidden || !isRunning()) return;
   state.logTimer = setTimeout(() => {
     void refreshLog().catch(() => {}).finally(scheduleLog);
   }, 500);
@@ -761,9 +781,12 @@ function updateStatus(status) {
   state.status = status;
   syncStatus();
   if (status.phase === previous) return;
-  if (status.gameClosed) showSupportNotice("game");
+  if (status.gameClosed) {
+    showSupportNotice("game");
+    loadFarmProfile(true);
+  }
   if (status.phase === "error") toast(status.message, true);
-  if (state.page === "logs") void refreshLog().catch(() => {});
+  if (state.data && state.page === "logs") void refreshLog().catch(() => {});
   scheduleLog();
 }
 
@@ -845,6 +868,8 @@ async function importNexus(form) {
 
 const actions = {
   ...nexusActions,
+  ...accountActions,
+  ...farmProfileActions,
   "open-support": openSupport,
   "open-patreon": () => api("open_patreon"),
   "copy-support-id": async () => {
@@ -1193,7 +1218,7 @@ function syncSceneVisibility() {
 
 document.addEventListener("visibilitychange", () => {
   syncSceneVisibility();
-  if (!document.hidden && state.page === "logs") void refreshLog().catch(() => {});
+  if (state.data && !document.hidden && state.page === "logs") void refreshLog().catch(() => {});
   scheduleLog();
 });
 reducedMotion.addEventListener("change", syncSceneVisibility);
@@ -1205,19 +1230,17 @@ root.addEventListener("cancel", (event) => {
 }, true);
 
 function showStartup(animate) {
-  if (!animate || motionReduced() || !launcherPreferences.get("startupIntro")) {
-    root.innerHTML = '<div class="startup" role="status">Loading Juniboot…</div>';
-    return;
-  }
-  root.innerHTML = `<section class="startup-splash" role="status" aria-live="polite">
+  const intro = animate && !motionReduced() && launcherPreferences.get("startupIntro");
+  root.innerHTML = `<main class="startup-splash${intro ? " startup-animated" : ""}" aria-labelledby="startup-heading">
     <div class="startup-landscape" aria-hidden="true"></div>
     <div class="startup-content">
       <div class="startup-emblem" aria-hidden="true"><i></i><i></i>
         <div class="startup-tile"><img src="assets/mark.png" width="58" height="58" alt=""></div>
       </div>
-      <div class="startup-wordmark"><h1>Juniboot</h1><p>Loading profiles…</p></div>
+      <div class="startup-wordmark"><h1 id="startup-heading">Juniboot</h1><p role="status">Checking your account…</p></div>
+      ${launcherSignInCard()}
     </div>
-  </section>`;
+  </main>`;
   return root.querySelector(".startup-wordmark").getAnimations?.()[0]?.finished.catch(() => {});
 }
 
@@ -1227,14 +1250,26 @@ async function start(animate = true) {
     return;
   }
   const intro = showStartup(animate);
+  await loadLauncherAccount();
+  if (!canOpenLauncher()) {
+    showLauncherSignIn();
+    return;
+  }
+  if (intro) await intro;
+  await openLauncher();
+}
+
+async function openLauncher() {
+  if (!canOpenLauncher()) return;
+  root.innerHTML = '<div class="startup" role="status">Opening Juniboot…</div>';
   try {
     state.listen ??= await window.__TAURI__.event.listen("launch-status", ({ payload }) => updateStatus(payload));
+    state.listenFarm ??= await window.__TAURI__.event.listen("farm-profile-changed", () => loadFarmProfile(true));
     state.listenSupport ??= await window.__TAURI__.event.listen("support-reminder", () => showSupportNotice("startup"));
     state.listenNexus ??= await window.__TAURI__.event.listen("nexus-link-ready", () => void checkNexusLink());
     state.listenNexusProgress ??= await window.__TAURI__.event.listen("nexus-file-progress", ({ payload }) => showNexusProgress(payload));
     const [status, data] = await Promise.all([api("launch_status"), api("snapshot")]);
     if (state.status.phase === "idle") state.status = status;
-    if (intro) await intro;
     state.data = data;
     render();
     applyAppearance();

@@ -6,10 +6,10 @@ Juniboot is a desktop launcher and experimental mod loader for Stardew Valley 1.
 
 ## Play with mods
 
-1. Open the packaged Juniboot app in `dist/` on macOS Apple Silicon or [build the launcher from source](#build-the-launcher-from-source). Juniboot searches your Steam libraries for the game. If Home shows **Game not found**, open **Settings**, choose the game folder, and click **Save path**.
+1. Sign in with Discord, Twitch, or Google from the animated startup screen. Select **Remember this account on this device** to stay signed in across launches. **Settings → Account** shows your active session and optional Steam library checks.
 2. To install a group of mods together, open **Mods → Modpacks**. Download a Nexus collection by link or import a modpack archive. Juniboot selects the launch profile created for the pack and enables the included mods.
 3. To assemble your own setup, add packages through **Mods → Library** or **Mods → Browse mods**. In **Profiles → New profile**, choose a loader, enable the mods you want, and click **Save profile**. On macOS and Linux, **Separate saves** gives the profile its own save directory.
-4. On **Home**, choose the setup under **Launch profile** and click **Play**. The first Juniboot launch prepares the local build. Open **Log** to follow progress or diagnose a launch failure.
+4. On **Home**, choose the setup under **Launch profile** and click **Play**. If Juniboot can't find the game in Steam, select its installation folder in **Settings → Stardew Valley**. The first Juniboot launch prepares the local build. Open **Log** to follow progress or diagnose a launch failure.
 
 ![Launch profile editor in the dark theme with two mods and Separate saves enabled](docs/screenshots/modpack-editor.png)
 
@@ -84,9 +84,13 @@ Install Rust, a .NET SDK that can target `net6.0`, and Tauri's OS prerequisites.
 
 Desktop builds also download and verify the official SMAPI installer ZIP, then embed the platform runtime. Set `JUNIBOOT_SMAPI_ARCHIVE` to a local copy of that ZIP to supply it offline. The packaged launcher includes attribution and licenses. [Bundled SMAPI runtime](smapi/NOTICE.txt)
 
+Set `JUNIBOOT_AUTH_URL` to the Juniboot service's HTTPS base URL before building a launcher that uses account sign-in.
+
 ```sh
 cargo run --release --features desktop,custom-protocol
 ```
+
+For a local guest preview, leave `JUNIBOOT_AUTH_URL` unset and run `cargo run --release --features account-preview,custom-protocol`.
 
 To package the macOS launcher, run the following command:
 

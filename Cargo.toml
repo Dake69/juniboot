@@ -17,11 +17,13 @@ tempfile = "3"
 png = "0.18"
 lzxd = "0.2.7"
 sha2 = "0.10"
+dirs = "7"
+getrandom = "0.4"
 
 [features]
+account-preview = ["desktop"]
 custom-protocol = ["tauri?/custom-protocol"]
 desktop = [
-    "dep:reqwest",
     "dep:sevenz-rust2",
     "dep:steamlocate",
     "dep:tauri",
@@ -36,7 +38,6 @@ desktop = [
 version = "0.13"
 default-features = false
 features = ["blocking", "json", "native-tls"]
-optional = true
 
 [dependencies.sevenz-rust2]
 version = "0.27"

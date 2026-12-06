@@ -7,7 +7,9 @@ Open **Settings → Data & support → Open data folder**. To enable the Patreon
 For release builds, set `JUNIBOOT_DEFAULT_PATREON_URL` to a public Patreon page before building the launcher. A `patreonUrl` in `support.json` takes precedence.
 
 - `mock_log_event` accepts launcher errors and support interactions. Juniboot also records launcher start, game launch, and game exit events in `logs/mock-events.jsonl`. Error records contain the operation or exit code.
-- `mock_submit_support` saves the category, reply email, and message to `logs/mock-support.jsonl` and returns a ticket ID and queue status. The event log contains the ID and category. Both commands keep local copies. See the [FastAPI support server](../support-server/README.md) to enable forwarding.
+- `mock_submit_support` saves the category, reply email, and message to `logs/mock-support.jsonl` and returns a ticket ID and queue status. The event log contains the ID and category. Both commands keep local copies.
+
+To configure forwarding, add a `reporting` object to `support.json` with the Juniboot service's HTTPS `url` and its `ingestToken`. Set `forwardEvents` to `true` to forward routine events and errors. Restart the launcher to load the settings.
 
 ## Record a gameplay session
 

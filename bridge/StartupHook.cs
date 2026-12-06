@@ -45,7 +45,8 @@ internal static class StartupHook
         var panel = plan.ControlSettings == null ? null : control;
         bool hasNative = plan.Mods.Any(mod => mod.Native != null);
         bool hasCompatibility = plan.Mods.Any(mod => mod.Compatibility);
-        if (bakedGame != null && (hasCompatibility || hasNative))
+        bool captureFarm = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("JUNIBOOT_FARM_SCENES"));
+        if (bakedGame != null && (hasCompatibility || hasNative || captureFarm))
         {
             LoadCompatibilityDependencies(bakedGame);
             InstallRuntime(panel, plan.AssetBundle, active, bakedGame, compatibility,

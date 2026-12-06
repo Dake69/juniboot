@@ -61,6 +61,7 @@ internal sealed class CompatibilityEvents : ICompatibilityWorld
                 prefix: Hook(nameof(BeforeSaveMenuUpdate)), postfix: Hook(nameof(AfterSaveMenuUpdate)));
             harmony.Patch(Required(typeof(ChatBox), "runCommand", typeof(string)),
                 prefix: Hook(nameof(BeforeChatCommand)));
+            FarmScene.Install(harmony);
             if (fullCompatibility)
             {
                 InstallInput(harmony);
@@ -181,6 +182,7 @@ internal sealed class CompatibilityEvents : ICompatibilityWorld
         var screen = runtime.screens.GetOrCreateValue(__instance);
         if (screen.Closing)
             return;
+        FarmScene.CheckTitle();
         runtime.ObserveWorld(screen);
         if (!CanDispatchTicks(screen) || Game1.exitToTitle)
             return;
@@ -243,6 +245,7 @@ internal sealed class CompatibilityEvents : ICompatibilityWorld
 
         int time = Game1.timeOfDay;
         bool justLoaded = !screen.Ready;
+        bool justSaved = screen.CompletedSave.HasValue;
         if (screen.CompletedSave is bool created)
         {
             screen.CompletedSave = null;
@@ -286,6 +289,8 @@ internal sealed class CompatibilityEvents : ICompatibilityWorld
             if (hub.TimeChanged.HasListeners)
                 hub.TimeChanged.Raise(new(previous, time));
         }
+        if (justLoaded || justSaved)
+            FarmScene.AfterSave(GetSaveFolder());
     }
 
     private static void BeforeNewCharacter()

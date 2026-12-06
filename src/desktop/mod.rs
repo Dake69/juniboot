@@ -1,4 +1,6 @@
 mod catalog;
+mod farm_profile;
+mod farm_scene;
 mod game;
 mod nexus;
 mod packages;
@@ -10,6 +12,7 @@ mod support;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use anyhow::{Context, Result, ensure};
@@ -19,6 +22,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
 
+use crate::auth;
 use catalog::{Catalog, EditProfile};
 
 struct Workspace {
@@ -29,6 +33,10 @@ struct Workspace {
     nexus: Mutex<Option<(nexus::Nexus, nexus::Account)>>,
     nexus_pending: Mutex<Option<(nexus::ManagerFile, String)>>,
     mock: support::MockEndpoints,
+    account_session: Mutex<auth::AccountSession>,
+    account_cancelled: AtomicBool,
+    launcher_unlocked: AtomicBool,
+    farm_saves: Mutex<farm_profile::SaveIndex>,
 }
 
 type AppState<'a> = State<'a, Arc<Workspace>>;
@@ -85,7 +93,26 @@ impl Workspace {
             studio: Mutex::new(()),
             nexus: Mutex::new(None),
             nexus_pending: Mutex::new(None),
+            account_session: Mutex::default(),
+            account_cancelled: AtomicBool::new(false),
+            launcher_unlocked: AtomicBool::new(false),
+            farm_saves: Mutex::default(),
         })
+    }
+
+    fn account_session(&self) -> Result<MutexGuard<'_, auth::AccountSession>> {
+        self.account_session
+            .try_lock()
+            .map_err(|_| anyhow::anyhow!("An account operation is already in progress"))
+    }
+
+    fn refresh_account(&self, session: &auth::AccountSession) -> Result<auth::AccountStatus> {
+        let account = session.status(&self.root)?;
+        if !auth::account_preview_enabled() {
+            self.launcher_unlocked
+                .store(account.opens_launcher(), Ordering::Release);
+        }
+        Ok(account)
     }
 
     fn catalog(&self) -> Result<MutexGuard<'_, Catalog>> {
@@ -124,6 +151,32 @@ impl Workspace {
 
     fn log_path(&self) -> PathBuf {
         self.root.join("logs").join("latest.log")
+    }
+
+    fn farm_summary(&self) -> Result<Option<farm_profile::Summary>> {
+        ensure!(
+            self.launcher_unlocked.load(Ordering::Acquire),
+            "Open Juniboot to read your farm profile"
+        );
+        let mut roots = farm_profile::shared_roots();
+        roots.extend(farm_profile::isolated_roots(&self.root));
+        let game = self.catalog()?.game_dir.clone();
+        #[cfg(target_os = "linux")]
+        if let Some(steam_apps) = game
+            .as_deref()
+            .and_then(Path::parent)
+            .and_then(Path::parent)
+            && steam_apps.ends_with("steamapps")
+        {
+            roots.push(farm_profile::save_root(steam_apps.join(
+                "compatdata/413150/pfx/drive_c/users/steamuser/AppData/Roaming",
+            )));
+        }
+        let mut saves = self
+            .farm_saves
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Could not open the farm profile"))?;
+        Ok(saves.refresh(&roots, game.as_deref()))
     }
 
     fn import(&self, source: packages::ImportSource, as_pack: bool) -> Result<ImportResult> {
@@ -640,6 +693,226 @@ async fn export_profile(state: AppState<'_>, key: Uuid, path: PathBuf) -> UiResu
 }
 
 #[tauri::command]
+async fn account_status(state: AppState<'_>) -> UiResult<auth::AccountStatus> {
+    let state = Arc::clone(&state);
+    worker(move || {
+        let session = state.account_session()?;
+        state.refresh_account(&session)
+    })
+    .await
+}
+
+#[tauri::command]
+fn account_enter_preview(state: AppState<'_>) -> UiResult<()> {
+    ui((|| {
+        ensure!(
+            auth::account_preview_enabled(),
+            "Guest access is unavailable in this build"
+        );
+        let _session = state.account_session()?;
+        state.launcher_unlocked.store(true, Ordering::Release);
+        Ok(())
+    })())
+}
+
+#[tauri::command]
+async fn account_sign_in(
+    state: AppState<'_>,
+    provider: auth::Provider,
+    link: bool,
+    remember: bool,
+) -> UiResult<auth::AccountStatus> {
+    let state = Arc::clone(&state);
+    worker(move || {
+        let mut session = state.account_session()?;
+        if link {
+            ensure!(
+                provider == auth::Provider::Steam
+                    && state.launcher_unlocked.load(Ordering::Acquire),
+                "Sign in to Juniboot before linking Steam"
+            );
+        } else {
+            ensure!(
+                provider.opens_launcher(),
+                "Sign in with Discord, Twitch, or Google"
+            );
+        }
+        state.account_cancelled.store(false, Ordering::Relaxed);
+        session.sign_in(&state.root, provider, link, remember, || {
+            state.account_cancelled.load(Ordering::Relaxed)
+        })?;
+        state.refresh_account(&session)
+    })
+    .await
+}
+
+#[tauri::command]
+fn account_cancel(state: AppState<'_>) {
+    state.account_cancelled.store(true, Ordering::Relaxed);
+}
+
+#[tauri::command]
+async fn account_logout(state: AppState<'_>) -> UiResult<()> {
+    let state = Arc::clone(&state);
+    worker(move || {
+        let mut session = state.account_session()?;
+        if !auth::account_preview_enabled() {
+            session.logout(&state.root)?;
+        }
+        state.launcher_unlocked.store(false, Ordering::Release);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn account_check(state: AppState<'_>) -> UiResult<auth::License> {
+    let state = Arc::clone(&state);
+    worker(move || state.account_session()?.check_license(&state.root)).await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FarmProfileView {
+    summary: Option<farm_profile::Summary>,
+    web_available: bool,
+    scene_revision: Option<String>,
+}
+
+#[tauri::command]
+async fn farm_profile(state: AppState<'_>) -> UiResult<FarmProfileView> {
+    let state = Arc::clone(&state);
+    worker(move || {
+        let summary = state.farm_summary()?;
+        Ok(FarmProfileView {
+            scene_revision: summary
+                .as_ref()
+                .filter(|summary| farm_scene::available(&state.root, summary))
+                .map(|summary| summary.scene_key.clone()),
+            summary,
+            web_available: farm_profile::web_url().ok().flatten().is_some(),
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+async fn open_farm_profile(state: AppState<'_>) -> UiResult<()> {
+    let state = Arc::clone(&state);
+    worker(move || {
+        let url = farm_profile::web_url()?.context("Set the Juniboot profile website address")?;
+        let summary = state
+            .farm_summary()?
+            .context("No Stardew Valley save was found")?;
+        let scene = farm_scene::read(&state.root, &summary)?
+            .map(|scene| farm_scene::handoff(&url, scene))
+            .transpose()?;
+        auth::open_browser(&farm_profile::transfer_url(
+            url,
+            &summary,
+            scene.as_deref(),
+        )?)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn export_farm_profile(app: AppHandle, state: AppState<'_>) -> UiResult<bool> {
+    let state = Arc::clone(&state);
+    worker(move || {
+        let summary = state
+            .farm_summary()?
+            .context("No Stardew Valley save was found")?;
+        let selection = app
+            .dialog()
+            .file()
+            .set_title("Export farm profile")
+            .add_filter("Juniboot farm profile", &["json"])
+            .set_file_name("Juniboot-farm-profile.json")
+            .blocking_save_file();
+        let Some(file) = selection else {
+            return Ok(false);
+        };
+        let path = file.into_path()?;
+        let parent = path
+            .parent()
+            .context("Choose a folder for the farm profile")?;
+        let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+        let scene = farm_scene::read(&state.root, &summary)?;
+        serde_json::to_writer(
+            temporary.as_file_mut(),
+            &farm_scene::Export {
+                summary: &summary,
+                scene,
+            },
+        )?;
+        temporary.persist(path)?;
+        Ok(true)
+    })
+    .await
+}
+
+fn monitor_farm_profile(app: AppHandle, workspace: &Arc<Workspace>) {
+    let workspace = Arc::downgrade(workspace);
+    std::thread::spawn(move || {
+        let mut last = None;
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            let Some(state) = workspace.upgrade() else {
+                break;
+            };
+            if !state.launcher_unlocked.load(Ordering::Acquire) {
+                last = None;
+                continue;
+            }
+            if let Ok(profile) = state.farm_summary() {
+                let ready = profile
+                    .as_ref()
+                    .is_some_and(|summary| farm_scene::available(&state.root, summary));
+                let current = (profile, ready);
+                if last.as_ref() != Some(&current) {
+                    last = Some(current);
+                    let _ = app.emit("farm-profile-changed", ());
+                }
+            }
+        }
+    });
+}
+
+#[tauri::command]
+async fn read_farm_scene(state: AppState<'_>) -> UiResult<Option<farm_scene::Scene>> {
+    let state = Arc::clone(&state);
+    worker(move || match state.farm_summary()? {
+        Some(summary) => farm_scene::read(&state.root, &summary),
+        None => Ok(None),
+    })
+    .await
+}
+
+#[tauri::command]
+fn render_farm_scene(app: AppHandle, state: AppState<'_>) -> UiResult<()> {
+    ui(begin_launch(app, Arc::clone(&state), move |state, app| {
+        let summary = state
+            .farm_summary()?
+            .context("No Stardew Valley save was found")?;
+        let catalog = state.catalog()?.clone();
+        let temporary = tempfile::Builder::new()
+            .prefix("juniboot-farm-scene-")
+            .tempdir()?;
+        let saves = temporary.path().join("Saves");
+        let slot = farm_scene::copy_save(&summary, &saves)?;
+        let result = state.run_logged(app, true, |log, ready| {
+            game::start_farm_scene(&state.root, &catalog, &summary, &saves, &slot, log, ready)
+        })?;
+        ensure!(
+            result != 0 || farm_scene::available(&state.root, &summary),
+            "The game did not capture the farm scene. Open the launch log for details."
+        );
+        Ok(result)
+    }))
+}
+
+#[tauri::command]
 fn play(app: AppHandle, state: AppState<'_>) -> UiResult<()> {
     ui((|| {
         let catalog = state.catalog()?.clone();
@@ -815,6 +1088,53 @@ fn show_directory(path: &Path) -> Result<()> {
 }
 
 pub fn run() -> Result<()> {
+    let handle_command: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![
+        snapshot,
+        choose_path,
+        save_install,
+        save_profile,
+        select_profile,
+        remove_profile,
+        remove_mod,
+        import_package,
+        import_nexus,
+        nexus_search,
+        nexus_status,
+        nexus_connect,
+        nexus_disconnect,
+        nexus_files,
+        nexus_updates,
+        nexus_update_choice,
+        nexus_pending,
+        nexus_download,
+        nexus_open,
+        export_profile,
+        account_status,
+        account_enter_preview,
+        account_sign_in,
+        account_cancel,
+        account_logout,
+        account_check,
+        farm_profile,
+        open_farm_profile,
+        export_farm_profile,
+        read_farm_scene,
+        render_farm_scene,
+        play,
+        launch_status,
+        mock_log_event,
+        mock_submit_support,
+        open_patreon,
+        set_appearance,
+        read_log,
+        open_directory,
+        studio::studio_catalog,
+        studio::studio_create,
+        studio::studio_read,
+        studio::studio_save,
+        studio::studio_open,
+        studio::studio_build
+    ];
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(state) = app.try_state::<Arc<Workspace>>() {
@@ -844,47 +1164,33 @@ pub fn run() -> Result<()> {
                 Some(path) => PathBuf::from(path),
                 None => app.path().app_data_dir()?,
             };
-            let workspace = Workspace::new(root)?;
+            let workspace = Arc::new(Workspace::new(root)?);
             workspace.mock.record("launcher_started", json!({}));
-            app.manage(Arc::new(workspace));
+            monitor_farm_profile(app.handle().clone(), &workspace);
+            app.manage(workspace);
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
-            snapshot,
-            choose_path,
-            save_install,
-            save_profile,
-            select_profile,
-            remove_profile,
-            remove_mod,
-            import_package,
-            import_nexus,
-            nexus_search,
-            nexus_status,
-            nexus_connect,
-            nexus_disconnect,
-            nexus_files,
-            nexus_updates,
-            nexus_update_choice,
-            nexus_pending,
-            nexus_download,
-            nexus_open,
-            export_profile,
-            play,
-            launch_status,
-            mock_log_event,
-            mock_submit_support,
-            open_patreon,
-            set_appearance,
-            read_log,
-            open_directory,
-            studio::studio_catalog,
-            studio::studio_create,
-            studio::studio_read,
-            studio::studio_save,
-            studio::studio_open,
-            studio::studio_build
-        ])
+        .invoke_handler(move |invoke| {
+            let before_sign_in = matches!(
+                invoke.message.command(),
+                "account_status"
+                    | "account_enter_preview"
+                    | "account_sign_in"
+                    | "account_cancel"
+                    | "set_appearance"
+            );
+            if !before_sign_in
+                && !invoke
+                    .message
+                    .webview_ref()
+                    .try_state::<Arc<Workspace>>()
+                    .is_some_and(|state| state.launcher_unlocked.load(Ordering::Acquire))
+            {
+                invoke.resolver.reject("Sign in to Juniboot to continue");
+                return true;
+            }
+            handle_command(invoke)
+        })
         .build(tauri::generate_context!())
         .context("Could not open the launcher")?;
     app.run(|_app, _event| {

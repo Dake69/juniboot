@@ -74,6 +74,7 @@ mod desktop {
             "control/TextureBundle.cs",
             "control/TexturePrefetch.cs",
             "control/CompatibilityEvents.cs",
+            "control/FarmScene.cs",
             "control/CompatibilityWorldEvents.cs",
             "control/CompatibilityRendering.cs",
             "control/CompatibilityNetworking.cs",

@@ -130,7 +130,11 @@ pub fn start(
         command
     } else {
         let mut command = crate::launch::child_command(std::env::current_exe()?);
-        command.arg("run").arg("--game-dir").arg(install.path);
+        command
+            .arg("run")
+            .arg("--game-dir")
+            .arg(install.path)
+            .env("JUNIBOOT_FARM_SCENES", super::farm_scene::root(root));
         if let Some(profile) = profile {
             let profile_root = root.join("profiles").join(profile.key.to_string());
             let active = super::packages::stage_profile(root, catalog, profile)?;
@@ -174,6 +178,72 @@ pub fn start(
         command.creation_flags(0x08000000); // CREATE_NO_WINDOW
     }
     command.spawn().context("Launching Stardew Valley")
+}
+
+pub(super) fn start_farm_scene(
+    root: &Path,
+    catalog: &Catalog,
+    summary: &super::farm_profile::Summary,
+    saves: &Path,
+    slot: &str,
+    log: &mut File,
+    ready: Option<&Path>,
+) -> Result<Child> {
+    let install = installed(catalog)?;
+    let base = saves.parent().context("Missing farm preview directory")?;
+    let profiles = root.join("profiles");
+    let isolated = catalog.profiles.iter().find(|profile| {
+        summary
+            .save_folder
+            .starts_with(profiles.join(profile.key.to_string()).join("saves"))
+    });
+    let matched = isolated.or_else(|| {
+        if summary.save_folder.starts_with(&profiles) {
+            return None;
+        }
+        catalog
+            .active
+            .and_then(|key| catalog.profile(key).ok())
+            .filter(|profile| !profile.isolated)
+    });
+    let mut command = crate::launch::child_command(std::env::current_exe()?);
+    command.arg("run");
+    let mods = if let Some(profile) = matched {
+        if profile.runtime != Runtime::Juniboot {
+            command.arg("--compatible-mods");
+        }
+        super::packages::stage_profile(root, catalog, profile)?
+    } else {
+        let empty = base.join("mods");
+        std::fs::create_dir_all(&empty)?;
+        empty
+    };
+    command
+        .arg("--game-dir")
+        .arg(install.path)
+        .arg("--mods-dir")
+        .arg(mods)
+        .arg("--bake-cache")
+        .arg(root.join("farm-preview-builds"))
+        .env("JUNIBOOT_FARM_SCENES", super::farm_scene::root(root))
+        .env("JUNIBOOT_FARM_RENDER_SAVES", saves)
+        .env("JUNIBOOT_FARM_RENDER_SLOT", slot)
+        .stdin(Stdio::null())
+        .stdout(log.try_clone()?)
+        .stderr(log.try_clone()?);
+    if super::supports_isolation() {
+        command.arg("--profile-dir").arg(base.join("profile"));
+    }
+    if let Some(ready) = ready {
+        command.env(crate::launch::READY_ENV, ready);
+    }
+    writeln!(
+        log,
+        "[Juniboot] Rendering a disposable copy of the selected farm."
+    )?;
+    command
+        .spawn()
+        .context("Starting Stardew Valley to render the farm profile")
 }
 
 #[cfg(test)]

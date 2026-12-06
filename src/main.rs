@@ -1,4 +1,5 @@
 mod assets;
+mod auth;
 mod bake;
 #[cfg(feature = "desktop")]
 mod desktop;
@@ -28,6 +29,8 @@ enum Command {
     #[cfg(feature = "desktop")]
     /// Open the Juniboot desktop launcher.
     Desktop,
+    /// Sign in, link Steam, or check access to Stardew Valley.
+    Account(auth::AccountArgs),
     /// Inspect mod manifests and print the load order without running mod code.
     Scan {
         #[arg(long, value_name = "DIR")]
@@ -124,6 +127,7 @@ fn run() -> Result<i32> {
             }
             Ok(0)
         }
+        Some(Command::Account(args)) => auth::run(args),
         Some(Command::Run(args)) => launch::run(args),
         Some(Command::Dev(args)) => development::run(args),
         Some(Command::Studio(args)) => studio::run(args),

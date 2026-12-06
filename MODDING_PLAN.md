@@ -8,4 +8,6 @@ For SMAPI profiles, Juniboot uses the unmodified SMAPI 4.5.2 runtime from the of
 
 The test workflow covers dependency order, startup failures, standalone builds, cache invalidation, and asset loading. Use a disposable XDG profile on macOS or Linux for game verification. Verify changes in the title menu or a dedicated test save. [Build and launch guide](docs/builds.md)
 
+The farm profile uses Stardew Valley's full-map screenshot and farmer renderer on a temporary copy of the selected save or after a native Juniboot save. Test this path with the Hello mod and a disposable copy. The game writes the panorama and the four-frame walk cycle to the launcher's local scene cache. [Stardew Valley map screenshots](https://stardewvalleywiki.com/Options#Screenshots)
+
 Performance work tracks package discovery, dependency resolution, first bake time, cached startup, location transitions, and gameplay frame times separately. Compare the same mod behavior, game version, save, and graphics settings. [Verification history](MODLOG.md)
