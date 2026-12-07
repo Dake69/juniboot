@@ -34,6 +34,9 @@ struct SaveInfo {
     season_for_save_game: Option<usize>,
     year_for_save_game: u32,
     is_male: Option<bool>,
+    gender: Option<String>,
+    #[serde(rename = "Gender")]
+    gender_display: Option<String>,
     hair: i32,
     skin: i32,
     hairstyle_color: Option<Rgb>,
@@ -93,14 +96,24 @@ pub(super) fn web_url() -> Result<Option<Url>> {
     Ok(Some(url))
 }
 
-pub(super) fn transfer_url(mut url: Url, summary: &Summary, scene: Option<&str>) -> Result<Url> {
-    let encoded = URL_SAFE_NO_PAD.encode(serde_json::to_vec(summary)?);
-    let mut fragment = format!("profile-data={encoded}");
-    if let Some(scene) = scene {
-        fragment.push_str("&scene=");
-        fragment.push_str(scene);
+pub(super) fn transfer_url(
+    mut url: Url,
+    summary: &Summary,
+    ticket: &str,
+    has_scene: bool,
+) -> Result<Url> {
+    let mut preview = summary.clone();
+    if let Some(household) = &mut preview.farm.household {
+        household.residents.clear();
     }
-    url.set_fragment(Some(&fragment));
+    let mut data = serde_json::to_vec(&preview)?;
+    if data.len() > 8192 {
+        preview.farm.household = None;
+        data = serde_json::to_vec(&preview)?;
+    }
+    let encoded = URL_SAFE_NO_PAD.encode(data);
+    let key = if has_scene { "scene" } else { "details" };
+    url.set_fragment(Some(&format!("profile-data={encoded}&{key}={ticket}")));
     Ok(url)
 }
 
@@ -235,6 +248,18 @@ fn display_name(name: &str) -> String {
         .collect()
 }
 
+fn male_sprite(
+    is_male: Option<bool>,
+    gender: Option<&str>,
+    gender_display: Option<&str>,
+) -> Option<bool> {
+    is_male.or_else(|| match gender.or(gender_display)? {
+        "Male" => Some(true),
+        "Female" => Some(false),
+        _ => None,
+    })
+}
+
 fn calendar(save: &SaveInfo) -> (u32, Option<usize>, u32) {
     (
         save.year_for_save_game,
@@ -272,6 +297,7 @@ impl SaveIndex {
         if changed {
             self.game = game.map(Path::to_owned);
             self.portrait = None;
+            self.household = None;
         }
         let count = self.saves.len();
         self.saves.retain(|folder, _| folders.contains(folder));
@@ -329,7 +355,12 @@ impl SaveIndex {
             return;
         };
         let appearance = Appearance {
-            is_male: best.is_male.unwrap_or(true),
+            is_male: male_sprite(
+                best.is_male,
+                best.gender.as_deref(),
+                best.gender_display.as_deref(),
+            )
+            .unwrap_or(true),
             skin: best.skin,
             hair: best.hair,
             hair_color: best.hairstyle_color.as_ref().map(Into::into),
@@ -362,7 +393,8 @@ impl SaveIndex {
             && let Some(slot) = folder.file_name()
         {
             let primary = folder.join(slot);
-            let details = details::read(&primary);
+            let content = self.game.as_deref().and_then(assets::content_directory);
+            let details = details::read(&primary, content.as_deref());
             if file_stamp(&primary) == Some(primary_stamp) {
                 self.household = Some((folder.clone(), primary_stamp, details));
             }
@@ -438,6 +470,121 @@ mod tests {
 
         fs::remove_dir_all(temp.path().join("First")).unwrap();
         assert_eq!(index.refresh(&roots, None).unwrap().avatar.name, "Second");
+    }
+
+    #[test]
+    fn keeps_seven_farmhands_an_npc_spouse_and_a_pet_in_the_farm_profile() {
+        use super::super::farm_scene::{self, Export, Transfer};
+
+        let root = tempfile::tempdir().unwrap();
+        let slot = root.path().join("Meadow_123");
+        fs::create_dir(&slot).unwrap();
+        fs::write(
+            slot.join("SaveGameInfo"),
+            "<Farmer><name>Willow</name><farmName>Meadow Farm</farmName></Farmer>",
+        )
+        .unwrap();
+        let farmhands = ["Willow", "Leah", "Fern", "Rowan", "Moss", "Ash", "Wren"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, name)| {
+                format!(
+                    "<Farmer><name>{name}</name><UniqueMultiplayerID>{}</UniqueMultiplayerID></Farmer>",
+                    index + 1
+                )
+            })
+            .collect::<String>();
+        fs::write(
+            slot.join("Meadow_123"),
+            format!(
+                r#"<SaveGame xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+                <player><name>Willow</name><UniqueMultiplayerID>1</UniqueMultiplayerID>
+                  <friendshipData><item><key><string>Leah</string></key>
+                    <value><Friendship><Status>Married</Status></Friendship></value>
+                  </item></friendshipData>
+                </player>
+                <farmhands>{farmhands}</farmhands>
+                <locations><GameLocation>
+                  <buildings>
+                    <Building><indoors><farmhand><name>Fern</name><UniqueMultiplayerID>3</UniqueMultiplayerID></farmhand></indoors></Building>
+                    <Building><indoors><farmhand><name>Birch</name><UniqueMultiplayerID>8</UniqueMultiplayerID></farmhand></indoors></Building>
+                  </buildings>
+                  <characters><NPC xsi:type="Pet"><name>Hazel</name><petType>Dog</petType><whichBreed>3</whichBreed></NPC></characters>
+                </GameLocation></locations>
+            </SaveGame>"#
+            ),
+        )
+        .unwrap();
+        let summary = SaveIndex::default()
+            .refresh(&[root.path().to_owned()], None)
+            .unwrap();
+        let exported = serde_json::to_value(Export {
+            summary: &summary,
+            scene: None,
+        })
+        .unwrap();
+        let household = &exported["farm"]["household"];
+        assert_eq!(
+            household["farmhands"],
+            serde_json::json!(["Leah", "Fern", "Rowan", "Moss", "Ash", "Wren", "Birch"])
+        );
+        assert_eq!(
+            household["partner"],
+            serde_json::json!({"name": "Leah", "roommate": false})
+        );
+        let residents = household["residents"].as_array().unwrap();
+        assert_eq!(residents.len(), 9);
+        assert!(
+            residents[..7]
+                .iter()
+                .all(|resident| resident["role"] == "farmhand")
+        );
+        assert_eq!(
+            residents[7],
+            serde_json::json!({"name": "Leah", "role": "spouse"})
+        );
+        assert_eq!(
+            residents[8],
+            serde_json::json!({"name": "Hazel", "role": "pet"})
+        );
+
+        let origin = "http://127.0.0.1:5180";
+        let website = Url::parse(origin).unwrap();
+        let ticket = farm_scene::handoff(
+            &website,
+            Transfer {
+                summary: &summary,
+                scene: None,
+            },
+        )
+        .unwrap();
+        let url = transfer_url(website, &summary, &ticket, false).unwrap();
+        let (encoded, supplied_ticket) = url
+            .fragment()
+            .unwrap()
+            .strip_prefix("profile-data=")
+            .unwrap()
+            .split_once("&details=")
+            .unwrap();
+        assert_eq!(supplied_ticket, ticket);
+        let preview: serde_json::Value =
+            serde_json::from_slice(&URL_SAFE_NO_PAD.decode(encoded).unwrap()).unwrap();
+        assert!(preview["farm"]["household"].get("residents").is_none());
+
+        let (port, token) = ticket.split_once('.').unwrap();
+        let transferred: serde_json::Value = reqwest::blocking::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .get(format!("http://127.0.0.1:{port}/scene/{token}"))
+            .header("Origin", origin)
+            .send()
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .unwrap();
+        assert_eq!(&transferred["farm"]["household"], household);
     }
 
     #[test]

@@ -34,6 +34,15 @@ pub(super) struct Export<'a> {
     pub scene: Option<Scene>,
 }
 
+#[derive(Serialize)]
+pub(super) struct Transfer<'a> {
+    #[serde(flatten)]
+    pub summary: &'a Summary,
+    // Keep scene fields at the top level for older versions of the website.
+    #[serde(flatten)]
+    pub scene: Option<Scene>,
+}
+
 pub(super) fn root(workspace: &Path) -> PathBuf {
     workspace.join("farm-scenes-v2")
 }
@@ -103,8 +112,8 @@ pub(super) fn copy_save(summary: &Summary, saves: &Path) -> Result<String> {
     Ok(slot.to_owned())
 }
 
-pub(super) fn handoff(website: &Url, scene: Scene) -> Result<String> {
-    let data = serde_json::to_vec(&scene)?;
+pub(super) fn handoff(website: &Url, payload: impl Serialize) -> Result<String> {
+    let data = serde_json::to_vec(&payload)?;
     let origin = website.origin().ascii_serialization();
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     listener.set_nonblocking(true)?;

@@ -101,6 +101,10 @@ function motion(element, keyframes, duration, delay = 0) {
 
 function enterPage(sectionOnly = false) {
   const content = root.querySelector(sectionOnly ? ".mods-panel" : ".content");
+  if (state.page === "farm") {
+    enterFarmProfile(content);
+    return;
+  }
   motion(content, [
     { opacity: .65, transform: "translateY(7px)" }, { opacity: 1, transform: "translateY(0)" },
   ], sectionOnly ? 200 : 245);
@@ -546,16 +550,30 @@ function toast(message, error = false) {
 function syncSupportNotice() {
   const notice = document.querySelector("#support-notice");
   if (!notice) return;
-  const wasHidden = notice.hidden;
-  notice.hidden = !state.supportNotice;
-  if (notice.hidden) return;
-  if (wasHidden) motion(notice, [{ opacity: .4, transform: "translateY(-4px)" }, { opacity: 1, transform: "translateY(0)" }], 240);
+  if (!state.supportNotice) {
+    if (notice.hidden || notice.inert) return;
+    if (notice.contains(document.activeElement)) root.querySelector("#theme-toggle")?.focus({ preventScroll: true });
+    const height = notice.getBoundingClientRect().height;
+    const { opacity, paddingTop, paddingBottom, borderTopWidth } = getComputedStyle(notice);
+    notice.inert = true;
+    const close = motion(notice, [
+      { height: `${height}px`, opacity, paddingTop, paddingBottom, borderTopWidth },
+      { height: "0px", opacity: 0, paddingTop: "0px", paddingBottom: "0px", borderTopWidth: "0px" },
+    ], 220);
+    if (close) void close.finished.then(() => { if (!state.supportNotice) notice.hidden = true; }, () => {});
+    else notice.hidden = true;
+    return;
+  }
+  const appearing = notice.hidden || notice.inert;
+  notice.hidden = false;
+  notice.inert = false;
   const hasPatreon = Boolean(state.data?.patreonAvailable);
   const message = hasPatreon ? "Help support Juniboot’s development." : "Need help with Juniboot?";
   const text = `${state.supportNotice === "game" ? "Thanks for playing. " : ""}${message}`;
   const label = notice.querySelector("#support-message");
   if (label.textContent !== text) label.textContent = text;
   notice.querySelector("#notice-patreon").hidden = !hasPatreon;
+  if (appearing) motion(notice, [{ opacity: .4, transform: "translateY(-4px)" }, { opacity: 1, transform: "translateY(0)" }], 240);
 }
 
 function showSupportNotice(reason) {
@@ -884,10 +902,7 @@ const actions = {
       status.textContent = "The ID is selected and ready to copy.";
     }
   },
-  "dismiss-support": () => {
-    root.querySelector("#theme-toggle")?.focus({ preventScroll: true });
-    showSupportNotice(null);
-  },
+  "dismiss-support": () => showSupportNotice(null),
   "open-nexus": ({ collection }) => openNexusDialog(collection === "true"),
   "edit-profile": ({ key }) => openProfile(key),
   "confirm-mod": ({ key }) => openConfirm("mod", key),
@@ -972,6 +987,7 @@ const actions = {
 };
 
 const pendingLabels = {
+  "farm-export": "Exporting…",
   "nexus-download": "Downloading…",
   "nexus-apply-update": "Downloading…",
   play: "Checking…",
@@ -1029,6 +1045,10 @@ root.addEventListener("click", (event) => {
   }
   if (action === "navigate") {
     go(trigger.dataset.page, trigger.dataset.section);
+    return;
+  }
+  if (action === "farm-turn") {
+    turnFarmAvatar(trigger, event.detail > 0);
     return;
   }
   if (action.startsWith("studio-")) {

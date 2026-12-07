@@ -16,16 +16,9 @@ function farmGold(value) {
   return value == null ? "Unavailable" : `${value.toLocaleString("en-US")} g`;
 }
 
-function farmAge(daysElapsed) {
-  if (daysElapsed == null) return "Unavailable";
-  const years = Math.floor(daysElapsed / 112);
-  const days = daysElapsed % 112;
-  return `${years} ${years === 1 ? "year" : "years"} · ${days} ${days === 1 ? "day" : "days"}`;
-}
-
 function farmPortrait(avatar, size) {
   return avatar?.portraitPng
-    ? `<img src="data:image/png;base64,${esc(avatar.portraitPng)}" width="${size}" height="${size}" alt="">`
+    ? `<img src="data:image/png;base64,${esc(avatar.portraitPng)}" width="${size}" height="${size}" alt="" draggable="false">`
     : icon("profile", Math.round(size / 2));
 }
 
@@ -35,6 +28,33 @@ function farmSidebarIdentity() {
     <span class="sidebar-profile__label">Farm profile${avatar ? `<small>${esc(avatar.name)}</small>` : ""}</span>`;
 }
 
+const farmResidentRoles = {
+  farmhand: "Farmhand",
+  playerSpouse: "Spouse · Player",
+  playerRoommate: "Roommate · Player",
+  spouse: "Spouse",
+  roommate: "Roommate",
+  pet: "Pet",
+};
+
+function farmRoster(residents) {
+  if (!residents?.length) return "";
+  return `<aside class="farm-roster" aria-labelledby="farm-roster-title">
+    <header class="farm-roster__heading">
+      <h3 id="farm-roster-title">On the farm</h3>
+      <span>${residents.length} ${residents.length === 1 ? "resident" : "residents"}</span>
+    </header>
+    <ul class="farm-roster__list" role="list" tabindex="0" aria-labelledby="farm-roster-title">
+      ${residents.map(resident => `<li class="farm-resident" data-role="${esc(resident.role)}">
+        <span class="farm-resident__portrait" aria-hidden="true">${resident.portraitPng
+          ? `<img src="data:image/png;base64,${esc(resident.portraitPng)}" width="32" height="32" alt="" draggable="false">`
+          : resident.role === "pet" ? '<i class="farm-glyph farm-glyph--paw"></i>' : esc(Array.from(resident.name)[0])}</span>
+        <div><strong>${esc(resident.name)}</strong><small>${farmResidentRoles[resident.role]}</small></div>
+      </li>`).join("")}
+    </ul>
+  </aside>`;
+}
+
 function farmStage(summary, revision) {
   const { farm } = summary;
   const scene = farmSceneData;
@@ -42,32 +62,36 @@ function farmStage(summary, revision) {
   const date = farm.date ? `<p>${esc(farm.date.season)} ${esc(farm.date.day)}, Year ${esc(farm.date.year)}</p>` : "";
   const partner = farm.household?.partner;
   const stats = [
-    ["sun", "In-game time", farmAge(farm.daysElapsed)],
-    ["check", "Achievements", farm.achievements ?? "Unavailable"],
-    ["profile", "Farmhands", farm.household?.farmhands.join(", ") || (farm.household ? "Solo farm" : "Unavailable")],
-    ["profile", partner?.roommate ? "Roommate" : "Spouse", partner?.name ?? (farm.household ? "Single" : "Unavailable")],
+    ["clock", "Time on this farm", farmPlaytime(farm.playedMilliseconds)],
+    ["medal", "Achievements", farm.achievements ?? "Unavailable"],
+    ["people", "Farmhands", farm.household?.farmhands.join(", ") || (farm.household ? "Solo farm" : "Unavailable")],
+    ["heart", partner?.roommate ? "Roommate" : "Spouse", partner?.name ?? (farm.household ? "Single" : "Unavailable")],
   ];
   const ground = scene
-    ? `<img class="farm-stage__map" src="${map}" width="${esc(scene.width)}" height="${esc(scene.height)}" alt="Full map of ${esc(farm.name)}">
-      <button type="button" class="farm-stage__farmer" data-action="farm-turn" aria-label="Turn farmer around" aria-pressed="${farmerFacingAway}">
-        <span class="farm-stage__sprite"><img src="data:image/png;base64,${esc(farmerFacingAway ? scene.walkAwayPng : scene.walkPng)}" width="128" height="48" alt=""></span>
-        <span class="farm-stage__turn">${icon("refresh", 14)} Turn</span>
-      </button>`
+    ? `<div class="farm-stage__portrait" data-season="${esc(farm.date?.season.toLowerCase() ?? "")}">
+        <div class="farm-stage__field" aria-hidden="true"></div>
+        <button type="button" class="farm-stage__farmer" data-action="farm-turn" aria-label="Turn farmer around" aria-pressed="${farmerFacingAway}">
+          <span class="farm-stage__sprite"><img src="data:image/png;base64,${esc(farmerFacingAway ? scene.walkAwayPng : scene.walkPng)}" width="128" height="48" alt="" draggable="false"></span>
+          <span class="farm-stage__turn">Turn</span>
+        </button>
+      </div>
+      <figure class="farm-stage__map-frame">
+        <img class="farm-stage__map" src="${map}" width="${esc(scene.width)}" height="${esc(scene.height)}" alt="Full map of ${esc(farm.name)}">
+      </figure>`
     : revision && farmSceneData === undefined
       ? '<p class="farm-stage__empty" role="status">Loading the farm scene…</p>'
       : `<div class="farm-stage__empty"><p>Stardew Valley briefly opens a copy of this save to draw the scene.</p>
         ${button("Render farm", "game", "farm-render", isRunning() ? "disabled" : "", "primary")}</div>`;
 
   return `<section class="farm-stage" aria-labelledby="farm-stage-title">
-    ${scene ? `<img class="farm-stage__backdrop" src="${map}" alt="" aria-hidden="true">` : ""}
     <header class="farm-stage__top">
-      <div class="farm-plaque farm-plaque--name">${icon("home", 22)}<div><h1 id="farm-stage-title" tabindex="-1">${esc(farm.name)}</h1>${date}</div></div>
+      <div class="farm-plaque farm-plaque--name"><i class="farm-glyph farm-glyph--sprout" aria-hidden="true"></i><div><h1 id="farm-stage-title" tabindex="-1">${esc(farm.name)}</h1>${date}</div></div>
       <div class="farm-plaque farm-plaque--gold"><i class="farm-gold-coin" aria-hidden="true"></i>
         <div><span>${farm.separateWallets ? "Personal gold" : "Farm gold"}</span><strong>${farmGold(farm.balance)}</strong></div>
       </div>
     </header>
-    <div class="farm-stage__ground">${ground}</div>
-    <dl class="farm-stage__stats">${stats.map(([glyph, label, value]) => `<div class="farm-plaque">${icon(glyph, 20)}
+    <div class="farm-stage__ground">${ground}${farmRoster(farm.household?.residents)}</div>
+    <dl class="farm-stage__stats">${stats.map(([glyph, label, value]) => `<div class="farm-plaque"><i class="farm-glyph farm-glyph--${glyph}" aria-hidden="true"></i>
       <div><dt>${label}</dt><dd>${esc(value)}</dd></div></div>`).join("")}</dl>
   </section>`;
 }
@@ -75,18 +99,16 @@ function farmStage(summary, revision) {
 function farmProfileContents() {
   if (farmProfileData === undefined) return '<p class="account-detail" role="status">Reading Stardew Valley saves…</p>';
   if (!farmProfileData) return '<p class="account-error" role="alert">Could not read the farm profile. Reopen Settings to try again.</p>';
-  const { summary, webAvailable, sceneRevision } = farmProfileData;
+  const { summary, sceneRevision } = farmProfileData;
   if (!summary) return '<p class="account-detail">Once you save a day in Stardew Valley, your farmer and farm will appear here.</p>';
   const { avatar, farm } = summary;
   const date = farm.date ? `${farm.date.season} ${farm.date.day}, Year ${farm.date.year}` : "Unavailable";
   const actions = `<div class="actions">
-    ${webAvailable ? button("Open web profile", "chevron", "farm-web-profile", "", "primary") : ""}
     ${button("Export farm profile", "export", "farm-export")}
   </div>`;
   if (state.page === "farm") {
     return `${farmStage(summary, sceneRevision)}
-      <div class="farm-scene-footer"><p class="account-detail">${esc(avatar.name)} · ${esc(farmPlaytime(farm.playedMilliseconds))} played
-        · ${farmGold(farm.lifetimeEarnings)} earned</p>${actions}</div>`;
+      <div class="farm-scene-footer"><p class="account-detail">${esc(avatar.name)} · ${farmGold(farm.lifetimeEarnings)} earned</p>${actions}</div>`;
   }
   return `<div class="farm-summary">
     <div>
@@ -126,6 +148,18 @@ function resetFarmProfile() {
   farmerFacingAway = false;
 }
 
+function enterFarmProfile(contents, sceneOnly = false) {
+  if (motionReduced()) return;
+  const scene = ".farm-stage__portrait, .farm-stage__map-frame";
+  const targets = sceneOnly ? scene : `.farm-stage__top, ${scene}, .farm-roster, .farm-stage__stats > div`;
+  contents.querySelectorAll(targets).forEach((element, index) => {
+    motion(element, [
+      { opacity: .52, transform: "translateY(7px)" },
+      { opacity: 1, transform: "translateY(0)" },
+    ], 215, Math.min(index * 24, 96));
+  });
+}
+
 function loadFarmScene() {
   const revision = farmProfileData?.sceneRevision;
   if (state.page !== "farm" || !revision || farmSceneRequest || farmSceneData !== undefined) return;
@@ -136,7 +170,10 @@ function loadFarmScene() {
     farmSceneRequest = undefined;
     farmSceneData = result;
     const contents = document.querySelector("#farm-profile-contents");
-    if (contents && state.page === "farm") contents.innerHTML = farmProfileContents();
+    if (contents && state.page === "farm") {
+      contents.innerHTML = farmProfileContents();
+      enterFarmProfile(contents, true);
+    }
   });
 }
 
@@ -162,7 +199,11 @@ function loadFarmProfile(refresh = false) {
     const sidebarProfile = document.querySelector("#sidebar-farm-profile");
     if (sidebarProfile) sidebarProfile.innerHTML = farmSidebarIdentity();
     const contents = document.querySelector("#farm-profile-contents");
-    if (contents) contents.innerHTML = farmProfileContents();
+    if (contents) {
+      const entering = state.page === "farm" && !contents.querySelector(".farm-stage");
+      contents.innerHTML = farmProfileContents();
+      if (entering) enterFarmProfile(contents);
+    }
     loadFarmScene();
     if (farmProfileRefreshQueued) {
       farmProfileRefreshQueued = false;
@@ -171,15 +212,21 @@ function loadFarmProfile(refresh = false) {
   });
 }
 
+function turnFarmAvatar(control, withMotion) {
+  if (!farmSceneData?.walkAwayPng) return;
+  farmerFacingAway = !farmerFacingAway;
+  control.setAttribute("aria-pressed", String(farmerFacingAway));
+  const sprite = control.querySelector(".farm-stage__sprite");
+  sprite.querySelector("img").src = `data:image/png;base64,${farmerFacingAway ? farmSceneData.walkAwayPng : farmSceneData.walkPng}`;
+  if (withMotion) motion(sprite, [
+    { opacity: .72, transform: "scaleX(.82) translateY(3px)" },
+    { opacity: 1, transform: "scaleX(1) translateY(0)" },
+  ], 175);
+  else animations.get(sprite)?.cancel();
+}
+
 const farmProfileActions = {
-  "farm-turn": (_, control) => {
-    if (!farmSceneData?.walkAwayPng) return;
-    farmerFacingAway = !farmerFacingAway;
-    control.setAttribute("aria-pressed", String(farmerFacingAway));
-    control.querySelector("img").src = `data:image/png;base64,${farmerFacingAway ? farmSceneData.walkAwayPng : farmSceneData.walkPng}`;
-  },
   "farm-render": () => api("render_farm_scene"),
-  "farm-web-profile": () => api("open_farm_profile"),
   "farm-export": async () => {
     if (await api("export_farm_profile")) toast("Farm profile exported");
   },

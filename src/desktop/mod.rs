@@ -804,13 +804,14 @@ async fn open_farm_profile(state: AppState<'_>) -> UiResult<()> {
         let summary = state
             .farm_summary()?
             .context("No Stardew Valley save was found")?;
-        let scene = farm_scene::read(&state.root, &summary)?
-            .map(|scene| farm_scene::handoff(&url, scene))
-            .transpose()?;
+        let payload = farm_scene::Transfer {
+            summary: &summary,
+            scene: farm_scene::read(&state.root, &summary)?,
+        };
+        let has_scene = payload.scene.is_some();
+        let ticket = farm_scene::handoff(&url, payload)?;
         auth::open_browser(&farm_profile::transfer_url(
-            url,
-            &summary,
-            scene.as_deref(),
+            url, &summary, &ticket, has_scene,
         )?)
     })
     .await

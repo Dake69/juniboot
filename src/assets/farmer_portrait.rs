@@ -26,7 +26,7 @@ struct Texture {
 
 impl Texture {
     fn open(content: &Path, name: &str) -> Result<Self> {
-        let data = read_asset(content, &format!("{FARMER_TEXTURES}/{name}"))?;
+        let data = read_asset(content, name)?;
         let body = xnb_body(&data, false)?;
         let (format, width, height, mut reader) = texture_raw(&body)?;
         let pixels = u64::from(width) * u64::from(height);
@@ -163,8 +163,8 @@ pub(crate) fn render(content: &Path, appearance: &Appearance) -> Result<String> 
         (false, false) => "farmer_girl_base",
         (false, true) => "farmer_girl_base_bald",
     };
-    let base = Texture::open(content, base_name)?;
-    let tones = Texture::open(content, "skinColors")?;
+    let base = Texture::open(content, &format!("{FARMER_TEXTURES}/{base_name}"))?;
+    let tones = Texture::open(content, "Characters/Farmer/skinColors")?;
     ensure!(
         tones.width == 3 && base.pixels.len() > 277,
         "unsupported farmer palette"
@@ -207,7 +207,10 @@ pub(crate) fn render(content: &Path, appearance: &Appearance) -> Result<String> 
     if appearance.hair >= 0 {
         let texture = Texture::open(
             content,
-            hair.as_ref().map_or("hairstyles", |tile| &tile.sheet),
+            &format!(
+                "{FARMER_TEXTURES}/{}",
+                hair.as_ref().map_or("hairstyles", |tile| &tile.sheet)
+            ),
         )?;
         let index = appearance.hair as usize * SIZE;
         let position = hair.as_ref().map_or(
@@ -234,7 +237,52 @@ pub(crate) fn render(content: &Path, appearance: &Appearance) -> Result<String> 
             }
         }
     }
-    for pixel in &mut image {
+    encode_portrait(&mut image, SIZE)
+}
+
+pub(crate) fn render_npc(content: &Path, name: &str) -> Result<String> {
+    ensure!(
+        !name.is_empty()
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b' ' | b'_' | b'-')),
+        "unsupported character portrait name"
+    );
+    render_tile(content, &format!("Portraits/{name}"), 64, 32)
+}
+
+pub(crate) fn render_pet(content: &Path, species: &str, breed: &str) -> Result<String> {
+    let species = match species {
+        "Cat" => "cat",
+        "Dog" => "dog",
+        "Turtle" => "turtle",
+        _ => anyhow::bail!("unsupported pet species"),
+    };
+    let suffix = match breed {
+        "" | "0" => "",
+        "1" | "2" | "3" | "4" | "5" => breed,
+        _ => anyhow::bail!("unsupported pet breed"),
+    };
+    render_tile(content, &format!("Animals/{species}{suffix}"), 32, 32)
+}
+
+fn render_tile(content: &Path, asset: &str, tile: usize, size: usize) -> Result<String> {
+    let texture = Texture::open(content, asset)?;
+    ensure!(
+        texture.width >= tile && texture.height >= tile,
+        "incomplete portrait tile"
+    );
+    let mut image = Vec::with_capacity(size * size);
+    for y in 0..size {
+        for x in 0..size {
+            image.push(texture.pixel(x * tile / size, y * tile / size));
+        }
+    }
+    encode_portrait(&mut image, size)
+}
+
+fn encode_portrait(image: &mut [[u8; 4]], size: usize) -> Result<String> {
+    for pixel in image.iter_mut() {
         if (1..255).contains(&pixel[3]) {
             let alpha = u16::from(pixel[3]);
             for channel in &mut pixel[..3] {
@@ -244,9 +292,9 @@ pub(crate) fn render(content: &Path, appearance: &Appearance) -> Result<String> 
     }
 
     let mut bytes = Vec::new();
-    let mut png = png::Encoder::new(&mut bytes, SIZE as u32, SIZE as u32);
+    let mut png = png::Encoder::new(&mut bytes, size as u32, size as u32);
     png.set_color(png::ColorType::Rgba);
-    let rgba: Vec<_> = image.into_iter().flatten().collect();
+    let rgba: Vec<_> = image.iter().flatten().copied().collect();
     png.write_header()?.write_image_data(&rgba)?;
     Ok(STANDARD.encode(bytes))
 }
