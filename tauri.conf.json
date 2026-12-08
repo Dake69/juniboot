@@ -1,6 +1,6 @@
 {
   "productName": "Juniboot",
-  "version": "0.6.2",
+  "version": "0.7.0",
   "identifier": "dev.juniboot.launcher",
   "build": {
     "frontendDist": "ui",
@@ -31,7 +31,8 @@
       "baker/Mono.Cecil.LICENSE",
       "smapi/NOTICE.txt",
       "smapi/COPYING.LESSER",
-      "smapi/COPYING"
+      "smapi/COPYING",
+      "src/desktop/farm_perfection/CATALOG-LICENSE.txt"
     ],
     "icon": ["icons/icon.png", "icons/icon.icns", "icons/icon.ico"]
   }

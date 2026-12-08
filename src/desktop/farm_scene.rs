@@ -12,7 +12,7 @@ use base64::{
 use reqwest::Url;
 use serde::Serialize;
 
-use super::farm_profile::Summary;
+use super::{farm_perfection, farm_profile::Summary};
 
 const MAP_BYTES: u64 = 6 * 1024 * 1024;
 const WALK_BYTES: u64 = 128 * 1024;
@@ -32,6 +32,8 @@ pub(super) struct Export<'a> {
     #[serde(flatten)]
     pub summary: &'a Summary,
     pub scene: Option<Scene>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub perfection: Option<farm_perfection::Report>,
 }
 
 #[derive(Serialize)]
@@ -41,6 +43,8 @@ pub(super) struct Transfer<'a> {
     // Keep scene fields at the top level for older versions of the website.
     #[serde(flatten)]
     pub scene: Option<Scene>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub perfection: Option<farm_perfection::Report>,
 }
 
 pub(super) fn root(workspace: &Path) -> PathBuf {

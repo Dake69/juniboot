@@ -99,16 +99,23 @@ function farmStage(summary, revision) {
 function farmProfileContents() {
   if (farmProfileData === undefined) return '<p class="account-detail" role="status">Reading Stardew Valley saves…</p>';
   if (!farmProfileData) return '<p class="account-error" role="alert">Could not read the farm profile. Reopen Settings to try again.</p>';
-  const { summary, sceneRevision } = farmProfileData;
+  const { summary, sceneRevision, perfection } = farmProfileData;
   if (!summary) return '<p class="account-detail">Once you save a day in Stardew Valley, your farmer and farm will appear here.</p>';
   const { avatar, farm } = summary;
+  const sync = farmProfileData.sync;
   const date = farm.date ? `${farm.date.season} ${farm.date.day}, Year ${farm.date.year}` : "Unavailable";
-  const actions = `<div class="actions">
-    ${button("Export farm profile", "export", "farm-export")}
-  </div>`;
+  const exportAction = button("Export farm profile", "export", "farm-export");
   if (state.page === "farm") {
     return `${farmStage(summary, sceneRevision)}
-      <div class="farm-scene-footer"><p class="account-detail">${esc(avatar.name)} · ${farmGold(farm.lifetimeEarnings)} earned</p>${actions}</div>`;
+      ${farmPerfectionSection(perfection)}
+      <footer class="farm-scene-footer">
+        <p class="account-detail">${perfectionPixel("coin")} <span>${esc(avatar.name)} · ${farmGold(farm.lifetimeEarnings)} earned</span></p>
+        <div class="actions">
+          ${sync ? button(sync.enabled ? "Pause farm sync" : "Sync this farm", "", "farm-sync", `data-farm="${esc(sync.farm)}" data-enable="${!sync.enabled}" title="${sync.enabled ? "Pause future uploads of this farm" : "Upload this farm, its household, and Perfection to your Juniboot profile"}"`) : ""}
+          <button type="button" class="button quiet" data-action="farm-perfection-jump">${perfectionPixel("up")} <span>Perfection</span></button>
+          <button type="button" class="button" data-action="farm-export">${perfectionPixel("export")} <span>Export farm profile</span></button>
+        </div>
+      </footer>`;
   }
   return `<div class="farm-summary">
     <div>
@@ -119,7 +126,7 @@ function farmProfileContents() {
       </div>
     </div>
     <div class="farm-summary__farm">
-      <p class="account-detail">Highest-earning farm</p>
+      <p class="account-detail">Best local save</p>
       <h3 class="account-name">${esc(farm.name)}</h3>
       <dl>
         <div><dt>In-game date</dt><dd>${esc(date)}</dd></div>
@@ -128,7 +135,7 @@ function farmProfileContents() {
         <div><dt>Lifetime earnings</dt><dd>${farmGold(farm.lifetimeEarnings)}</dd></div>
       </dl>
     </div>
-  </div>${actions}`;
+  </div><div class="actions">${exportAction}</div>`;
 }
 
 function farmProfilePanel(inSettings = true) {
@@ -149,6 +156,7 @@ function resetFarmProfile() {
 }
 
 function enterFarmProfile(contents, sceneOnly = false) {
+  watchPerfectionProgress(contents);
   if (motionReduced()) return;
   const scene = ".farm-stage__portrait, .farm-stage__map-frame";
   const targets = sceneOnly ? scene : `.farm-stage__top, ${scene}, .farm-roster, .farm-stage__stats > div`;
@@ -203,6 +211,7 @@ function loadFarmProfile(refresh = false) {
       const entering = state.page === "farm" && !contents.querySelector(".farm-stage");
       contents.innerHTML = farmProfileContents();
       if (entering) enterFarmProfile(contents);
+      else watchPerfectionProgress(contents);
     }
     loadFarmScene();
     if (farmProfileRefreshQueued) {
@@ -227,6 +236,22 @@ function turnFarmAvatar(control, withMotion) {
 
 const farmProfileActions = {
   "farm-render": () => api("render_farm_scene"),
+  "farm-sync": async ({ farm, enable }, control) => {
+    const enabled = enable === "true";
+    control.disabled = true;
+    try {
+      await api("set_farm_sync", { farm, enabled });
+      loadFarmProfile(true);
+      toast(enabled ? "Cloud sync enabled for this farm" : "Future uploads of this farm are paused");
+    } finally {
+      control.disabled = false;
+    }
+  },
+  "farm-perfection-jump": () => {
+    const section = document.querySelector("#farm-perfection");
+    section?.querySelector("h2").focus({ preventScroll: true });
+    section?.scrollIntoView({ behavior: motionReduced() ? "instant" : "smooth" });
+  },
   "farm-export": async () => {
     if (await api("export_farm_profile")) toast("Farm profile exported");
   },

@@ -27,7 +27,7 @@ pub(crate) enum Provider {
 impl Provider {
     #[cfg(feature = "desktop")]
     pub(crate) fn opens_launcher(self) -> bool {
-        matches!(self, Self::Discord | Self::Twitch | Self::Google)
+        matches!(self, Self::Discord | Self::Google | Self::Twitch)
     }
 
     fn endpoint(self) -> (&'static str, &'static str) {
@@ -43,6 +43,7 @@ impl Provider {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Account {
+    id: String,
     provider: Provider,
     name: String,
     steam_linked: bool,
@@ -62,6 +63,39 @@ pub(crate) struct AccountStatus {
 
 pub(crate) fn account_preview_enabled() -> bool {
     cfg!(feature = "account-preview") && option_env!("JUNIBOOT_AUTH_URL").is_none()
+}
+
+#[cfg(feature = "desktop")]
+pub(crate) fn farm_sync_enabled() -> bool {
+    option_env!("JUNIBOOT_AUTH_URL").is_some()
+}
+
+#[cfg(feature = "desktop")]
+pub(crate) struct FarmSyncAccount {
+    pub(crate) scope: String,
+    id: String,
+    token: String,
+}
+
+#[cfg(feature = "desktop")]
+impl FarmSyncAccount {
+    pub(crate) fn upload(&self, document: Vec<u8>) -> Result<()> {
+        let service = Service::configured()?;
+        let response = send(
+            service
+                .client
+                .put(service.base.join("v1/account/farm-profile")?)
+                .bearer_auth(&self.token)
+                .header("X-Juniboot-Farm-Account", &self.id)
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(document),
+        )?;
+        ensure!(
+            response.status() == StatusCode::NO_CONTENT,
+            "The account server did not acknowledge the farm profile"
+        );
+        Ok(())
+    }
 }
 
 #[cfg(feature = "desktop")]
@@ -127,7 +161,7 @@ struct Service {
 }
 
 impl Service {
-    fn configured() -> Result<Self> {
+    fn base_url() -> Result<Url> {
         let value = option_env!("JUNIBOOT_AUTH_URL")
             .context("Configure a Juniboot account server to use sign-in and Steam checks")?;
         let mut base = Url::parse(value.trim()).context("Invalid Juniboot account server URL")?;
@@ -146,6 +180,11 @@ impl Service {
         if !base.path().ends_with('/') {
             base.set_path(&format!("{}/", base.path()));
         }
+        Ok(base)
+    }
+
+    fn configured() -> Result<Self> {
+        let base = Self::base_url()?;
         let client = Client::builder()
             .no_proxy()
             .redirect(redirect::Policy::none())
@@ -173,6 +212,9 @@ fn send(request: RequestBuilder) -> Result<Response> {
         code if code.is_success() => return Ok(response),
         StatusCode::UNAUTHORIZED => "Sign in to Juniboot again",
         StatusCode::BAD_REQUEST => "The sign-in expired or could not be verified. Start again.",
+        StatusCode::FORBIDDEN | StatusCode::CONFLICT => {
+            "Confirm with the sign-in method already linked to your Juniboot account."
+        }
         StatusCode::TOO_MANY_REQUESTS => "Too many active sign-ins. Try again shortly.",
         StatusCode::SERVICE_UNAVAILABLE | StatusCode::BAD_GATEWAY => {
             "The account server could not complete verification. Check your connection or try again later."
@@ -199,25 +241,30 @@ fn valid_secret(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
-fn read_saved_session(root: &Path) -> Result<Option<String>> {
+#[derive(Serialize, Deserialize)]
+struct SavedSession {
+    server: String,
+    token: String,
+}
+
+fn read_saved_session(root: &Path, base: &Url) -> Result<Option<String>> {
     let file = match File::open(root.join(SESSION)) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error).context("Reading the Juniboot account session"),
     };
-    let mut value = String::new();
-    file.take(44).read_to_string(&mut value)?;
-    ensure!(
-        valid_secret(&value),
-        "The saved account session is invalid. Sign in again."
-    );
-    Ok(Some(value))
+    let mut data = Vec::new();
+    file.take(8193).read_to_end(&mut data)?;
+    Ok(serde_json::from_slice::<SavedSession>(&data)
+        .ok()
+        .filter(|saved| saved.server == base.as_str() && valid_secret(&saved.token))
+        .map(|saved| saved.token))
 }
 
-fn save_session(root: &Path, token: &str) -> Result<()> {
+fn save_session(root: &Path, session: &SavedSession) -> Result<()> {
     fs::create_dir_all(root)?;
     let mut file = tempfile::NamedTempFile::new_in(root)?;
-    file.write_all(token.as_bytes())?;
+    serde_json::to_writer(file.as_file_mut(), session)?;
     file.persist(root.join(SESSION))?;
     Ok(())
 }
@@ -232,33 +279,55 @@ fn remove_saved_session(root: &Path) -> Result<()> {
 
 #[derive(Default)]
 pub(crate) struct AccountSession {
-    temporary: Option<String>,
+    temporary: Option<SavedSession>,
+    verified_account: Option<(String, String)>,
 }
 
 impl AccountSession {
-    fn token(&self, root: &Path) -> Result<Option<String>> {
+    #[cfg(feature = "desktop")]
+    pub(crate) fn farm_sync_account(&self, root: &Path) -> Result<Option<FarmSyncAccount>> {
+        let Some((id, verified_token)) = self.verified_account.as_ref() else {
+            return Ok(None);
+        };
+        let base = Service::base_url()?;
+        Ok(self
+            .token(root, &base)?
+            .filter(|token| token == verified_token)
+            .map(|token| FarmSyncAccount {
+                scope: format!("{:x}", Sha256::digest(format!("{base}\n{id}"))),
+                id: id.clone(),
+                token,
+            }))
+    }
+
+    fn token(&self, root: &Path, base: &Url) -> Result<Option<String>> {
         match &self.temporary {
-            Some(token) => Ok(Some(token.clone())),
-            None => read_saved_session(root),
+            Some(saved) => Ok((saved.server == base.as_str()).then(|| saved.token.clone())),
+            None => read_saved_session(root, base),
         }
     }
 
-    fn store(&mut self, root: &Path, token: String, remember: bool) -> Result<()> {
+    fn store(&mut self, root: &Path, base: &Url, token: String, remember: bool) -> Result<()> {
         ensure!(
             valid_secret(&token),
             "The account server returned an invalid session"
         );
+        let session = SavedSession {
+            server: base.to_string(),
+            token,
+        };
         if remember {
-            save_session(root, &token)?;
+            save_session(root, &session)?;
             self.temporary = None;
         } else {
             remove_saved_session(root)?;
-            self.temporary = Some(token);
+            self.temporary = Some(session);
         }
+        self.verified_account = None;
         Ok(())
     }
 
-    pub(crate) fn status(&self, root: &Path) -> Result<AccountStatus> {
+    pub(crate) fn status(&mut self, root: &Path) -> Result<AccountStatus> {
         if option_env!("JUNIBOOT_AUTH_URL").is_none() {
             return Ok(AccountStatus {
                 providers: Vec::new(),
@@ -270,19 +339,42 @@ impl AccountSession {
         }
         let service = Service::configured()?;
         let request = service.client.get(service.base.join("v1/account")?);
-        let request = match self.token(root)? {
+        let token = self.token(root, &service.base)?;
+        let request = match token.as_deref() {
             Some(token) => request.bearer_auth(token),
             None => request,
         };
         let mut status: AccountStatus = read_json(send(request)?)?;
+        self.verified_account = status
+            .account
+            .as_ref()
+            .zip(token)
+            .map(|(account, token)| (account.id.clone(), token));
         status.remembered = status.account.as_ref().map(|_| self.temporary.is_none());
         Ok(status)
+    }
+
+    #[cfg(feature = "desktop")]
+    pub(crate) fn rename(&self, root: &Path, name: &str) -> Result<Account> {
+        let name = name.trim();
+        ensure!(
+            (1..=48).contains(&name.chars().count()) && !name.chars().any(char::is_control),
+            "Use 1–48 characters without line breaks or control characters"
+        );
+        let service = Service::configured()?;
+        let token = self
+            .token(root, &service.base)?
+            .context("Sign in to Juniboot to change your nickname")?;
+        let request = service
+            .post("v1/account/nickname", Some(&token))?
+            .json(&json!({ "name": name }));
+        read_json(send(request)?)
     }
 
     pub(crate) fn check_license(&self, root: &Path) -> Result<License> {
         let service = Service::configured()?;
         let token = self
-            .token(root)?
+            .token(root, &service.base)?
             .context("Sign in to Juniboot to check your Steam library")?;
         let result: LicenseResult = read_json(send(service.post("v1/license", Some(&token))?)?)?;
         Ok(result.status)
@@ -303,15 +395,14 @@ impl AccountSession {
         }
     }
 
-    pub(crate) fn logout(&mut self, root: &Path) -> Result<()> {
-        if let Some(token) = self.token(root)? {
-            let service = Service::configured()?;
-            send(service.post("v1/logout", Some(&token))?)?;
-            if self.temporary.take().is_none() {
-                remove_saved_session(root)?;
-            }
-        }
-        Ok(())
+    pub(crate) fn logout(&mut self, root: &Path) -> Result<Option<String>> {
+        let token = Service::base_url()
+            .ok()
+            .and_then(|base| self.token(root, &base).ok().flatten());
+        remove_saved_session(root)?;
+        self.temporary = None;
+        self.verified_account = None;
+        Ok(token)
     }
 
     pub(crate) fn sign_in(
@@ -327,14 +418,21 @@ impl AccountSession {
             url: String,
         }
         #[derive(Deserialize)]
-        struct Session {
-            token: String,
+        struct Confirmation {
+            provider: Provider,
+            url: String,
+        }
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Grant {
+            SignedIn { token: String },
+            Confirm { confirmation: Confirmation },
         }
 
         let service = Service::configured()?;
         let existing = if link {
             Some(
-                self.token(root)?
+                self.token(root, &service.base)?
                     .context("Sign in to Juniboot before linking Steam")?,
             )
         } else {
@@ -354,46 +452,79 @@ impl AccountSession {
                 "provider": provider, "port": port, "challenge": challenge, "link": link,
             }),
         ))?)?;
-        let url = Url::parse(&start.url)
-            .context("The account server returned an invalid sign-in link")?;
-        let (host, path) = provider.endpoint();
-        ensure!(
-            url.scheme() == "https"
-                && url.host_str() == Some(host)
-                && url.path() == path
-                && url.username().is_empty()
-                && url.password().is_none()
-                && url.port().is_none(),
-            "The account server returned an invalid sign-in link"
-        );
-        ensure!(!cancelled(), "Sign-in cancelled");
-        open_browser(&url)?;
-        let (code, mut browser) = wait_for_callback(listener, port, cancelled)?;
-        let result = (|| {
-            let grant: Session = read_json(send(
+        let mut next = provider_url(provider, &start.url)?;
+        let remember = if link {
+            self.temporary.is_none()
+        } else {
+            remember
+        };
+        loop {
+            ensure!(!cancelled(), "Sign-in cancelled");
+            open_browser(&next)?;
+            let (code, mut browser) = wait_for_callback(&listener, port, &cancelled)?;
+            let grant = send(
                 service
                     .post("v1/flows/redeem", existing.as_deref())?
                     .json(&json!({
                         "code": code, "verifier": verifier,
                     })),
-            )?)?;
-            let remember = if link {
-                self.temporary.is_none()
-            } else {
-                remember
-            };
-            self.store(root, grant.token, remember)
-        })();
-        browser_reply(
-            &mut browser,
-            if result.is_ok() {
-                "Signed in to Juniboot. You can close this tab."
-            } else {
-                "Juniboot could not complete sign-in. Return to the app to retry."
-            },
-        );
-        result
+            )
+            .and_then(read_json::<Grant>);
+            match grant {
+                Ok(Grant::Confirm { confirmation }) => {
+                    next = provider_url(confirmation.provider, &confirmation.url)?;
+                    browser_reply(
+                        &mut browser,
+                        "This email already has a Juniboot profile. In the new tab, sign in with the account you previously used for Juniboot to confirm the link.",
+                    );
+                }
+                Ok(Grant::SignedIn { token }) => {
+                    let result = self.store(root, &service.base, token, remember);
+                    browser_reply(
+                        &mut browser,
+                        if result.is_ok() {
+                            "Signed in to Juniboot. You can close this tab."
+                        } else {
+                            "Juniboot could not save the sign-in. Return to the app to retry."
+                        },
+                    );
+                    return result;
+                }
+                Err(error) => {
+                    browser_reply(
+                        &mut browser,
+                        "Juniboot could not complete sign-in. Return to the app to retry.",
+                    );
+                    return Err(error);
+                }
+            }
+        }
     }
+}
+
+pub(crate) fn revoke_session(token: &str) -> Result<()> {
+    let service = Service::configured()?;
+    send(
+        service
+            .post("v1/logout", Some(token))?
+            .timeout(Duration::from_secs(4)),
+    )?;
+    Ok(())
+}
+
+fn provider_url(provider: Provider, value: &str) -> Result<Url> {
+    let url = Url::parse(value).context("The account server returned an invalid sign-in link")?;
+    let (host, path) = provider.endpoint();
+    ensure!(
+        url.scheme() == "https"
+            && url.host_str() == Some(host)
+            && url.path() == path
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.port().is_none(),
+        "The account server returned an invalid sign-in link"
+    );
+    Ok(url)
 }
 
 pub(crate) fn open_browser(url: &Url) -> Result<()> {
@@ -437,7 +568,7 @@ fn callback_request(stream: &mut TcpStream, port: u16) -> Option<Url> {
 }
 
 fn wait_for_callback(
-    listener: TcpListener,
+    listener: &TcpListener,
     port: u16,
     cancelled: impl Fn() -> bool,
 ) -> Result<(String, TcpStream)> {
@@ -494,7 +625,15 @@ pub(crate) fn run(args: AccountArgs) -> Result<i32> {
         AccountAction::Status => {
             println!("{}", serde_json::to_string_pretty(&session.status(&root)?)?)
         }
-        AccountAction::Logout => session.logout(&root)?,
+        AccountAction::Logout => {
+            if let Some(token) = session.logout(&root)?
+                && revoke_session(&token).is_err()
+            {
+                eprintln!(
+                    "Signed out on this device. The account server is currently unreachable."
+                );
+            }
+        }
     }
     Ok(0)
 }
@@ -506,22 +645,44 @@ mod tests {
     #[test]
     fn remember_controls_whether_a_new_launcher_can_read_the_session() -> Result<()> {
         let root = tempfile::tempdir()?;
+        let base = Url::parse("https://accounts.example.test/juniboot/")?;
+        let other = Url::parse("https://accounts.example.test/staging/")?;
         let mut session = AccountSession::default();
         let saved = "A".repeat(43);
-        session.store(root.path(), saved.clone(), true)?;
-        assert_eq!(AccountSession::default().token(root.path())?, Some(saved));
+        fs::write(root.path().join(SESSION), &saved)?;
+        assert_eq!(session.token(root.path(), &base)?, None);
+        session.store(root.path(), &base, saved.clone(), true)?;
+        assert_eq!(
+            AccountSession::default().token(root.path(), &base)?,
+            Some(saved)
+        );
+        assert_eq!(session.token(root.path(), &other)?, None);
 
         let temporary = "B".repeat(43);
-        session.store(root.path(), temporary.clone(), false)?;
-        assert_eq!(session.token(root.path())?, Some(temporary));
-        assert_eq!(AccountSession::default().token(root.path())?, None);
+        session.store(root.path(), &base, temporary.clone(), false)?;
+        assert_eq!(session.token(root.path(), &base)?, Some(temporary));
+        assert_eq!(AccountSession::default().token(root.path(), &base)?, None);
         assert!(!root.path().join(SESSION).exists());
+        Ok(())
+    }
+
+    #[test]
+    fn logout_clears_local_session_without_an_http_request() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let base = Url::parse("https://accounts.example.test/auth/")?;
+        let token = "A".repeat(43);
+        let mut session = AccountSession::default();
+        session.store(root.path(), &base, token.clone(), true)?;
+        session.verified_account = Some(("1".into(), token));
+        session.logout(root.path())?;
+        assert!(session.verified_account.is_none());
+        assert_eq!(session.token(root.path(), &base)?, None);
         Ok(())
     }
 
     #[cfg(feature = "desktop")]
     #[test]
-    fn only_a_social_account_opens_the_launcher() {
+    fn social_accounts_open_the_launcher() {
         let mut status = AccountStatus {
             providers: vec![
                 Provider::Steam,
@@ -543,6 +704,7 @@ mod tests {
             (Provider::Google, true),
         ] {
             status.account = Some(Account {
+                id: "1".into(),
                 provider,
                 name: "Test Farmer".into(),
                 steam_linked: provider == Provider::Steam,

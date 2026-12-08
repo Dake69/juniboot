@@ -2165,7 +2165,7 @@ dependencies = [
 
 [[package]]
 name = "juniboot"
-version = "0.6.2"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",

@@ -129,7 +129,11 @@ impl MockEndpoints {
     fn write_event(&self, event: &'static str, details: Value) -> Result<()> {
         let id = Uuid::new_v4();
         let timestamp = now();
-        let data = json!({"id": id, "timestampMs": timestamp, "version": env!("CARGO_PKG_VERSION"), "event": event, "details": details});
+        let platform = match std::env::consts::OS {
+            platform @ ("macos" | "linux" | "windows") => platform,
+            _ => "other",
+        };
+        let data = json!({"id": id, "timestampMs": timestamp, "version": env!("CARGO_PKG_VERSION"), "event": event, "details": details, "platform": platform});
         self.append("mock-events.jsonl", &data)?;
         if let Some(relay) = self.relay.as_ref().filter(|relay| relay.forward_events)
             && relay.queue("events", id, timestamp, &data).is_err()

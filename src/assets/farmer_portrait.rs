@@ -65,6 +65,50 @@ impl Texture {
     }
 }
 
+pub(crate) struct ItemIcons {
+    objects: Option<Texture>,
+    expanded: Option<Texture>,
+    craftables: Option<Texture>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) enum ItemSheet {
+    Objects,
+    Expanded,
+    Craftables,
+}
+
+impl ItemIcons {
+    pub(crate) fn open(content: &Path) -> Self {
+        Self {
+            objects: Texture::open(content, "Maps/springobjects").ok(),
+            expanded: Texture::open(content, "TileSheets/Objects_2").ok(),
+            craftables: Texture::open(content, "TileSheets/Craftables").ok(),
+        }
+    }
+
+    pub(crate) fn render(&self, sheet: ItemSheet, index: usize) -> Option<String> {
+        let (sheet, size) = match sheet {
+            ItemSheet::Objects => (self.objects.as_ref()?, 16),
+            ItemSheet::Expanded => (self.expanded.as_ref()?, 16),
+            ItemSheet::Craftables => (self.craftables.as_ref()?, 32),
+        };
+        let tiles_per_row = sheet.width / 16;
+        if tiles_per_row == 0 || index / tiles_per_row >= sheet.height / size {
+            return None;
+        }
+        let left = index % tiles_per_row * 16;
+        let top = index / tiles_per_row * size;
+        let mut pixels = vec![[0; 4]; size * size];
+        for y in 0..size {
+            for x in 0..16 {
+                pixels[y * size + x + (size - 16) / 2] = sheet.pixel(left + x, top + y);
+            }
+        }
+        encode_portrait(&mut pixels, size).ok()
+    }
+}
+
 fn read_asset(content: &Path, name: &str) -> Result<Vec<u8>> {
     let file = std::fs::File::open(content.join(format!("{name}.xnb")))?;
     let mut bytes = Vec::new();
@@ -264,6 +308,27 @@ pub(crate) fn render_pet(content: &Path, species: &str, breed: &str) -> Result<S
         _ => anyhow::bail!("unsupported pet breed"),
     };
     render_tile(content, &format!("Animals/{species}{suffix}"), 32, 32)
+}
+
+pub(crate) fn render_monster(content: &Path, name: &str, tile: usize) -> Result<String> {
+    render_tile(content, &format!("Characters/Monsters/{name}"), tile, tile)
+}
+
+pub(crate) fn render_building(content: &Path, name: &str) -> Result<String> {
+    let texture = Texture::open(content, &format!("Buildings/{name}"))?;
+    let size = 32;
+    let extent = texture.width.max(texture.height);
+    ensure!(extent > 0, "empty building texture");
+    let width = (texture.width * size / extent).max(1);
+    let height = (texture.height * size / extent).max(1);
+    let mut image = vec![[0; 4]; size * size];
+    for y in 0..height {
+        for x in 0..width {
+            let position = (y + (size - height) / 2) * size + x + (size - width) / 2;
+            image[position] = texture.pixel(x * texture.width / width, y * texture.height / height);
+        }
+    }
+    encode_portrait(&mut image, size)
 }
 
 fn render_tile(content: &Path, asset: &str, tile: usize, size: usize) -> Result<String> {

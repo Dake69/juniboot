@@ -1,4 +1,6 @@
 mod catalog;
+mod farm_archive;
+mod farm_perfection;
 mod farm_profile;
 mod farm_scene;
 mod game;
@@ -14,6 +16,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -37,6 +40,7 @@ struct Workspace {
     account_cancelled: AtomicBool,
     launcher_unlocked: AtomicBool,
     farm_saves: Mutex<farm_profile::SaveIndex>,
+    farm_archive_current: Mutex<Option<farm_archive::Snapshot>>,
 }
 
 type AppState<'a> = State<'a, Arc<Workspace>>;
@@ -49,6 +53,10 @@ struct LaunchStatus {
     message: String,
     code: Option<i32>,
     game_closed: bool,
+    #[serde(skip)]
+    running_since: Option<Instant>,
+    #[serde(skip)]
+    runtime: Option<&'static str>,
 }
 
 impl LaunchStatus {
@@ -97,6 +105,7 @@ impl Workspace {
             account_cancelled: AtomicBool::new(false),
             launcher_unlocked: AtomicBool::new(false),
             farm_saves: Mutex::default(),
+            farm_archive_current: Mutex::default(),
         })
     }
 
@@ -106,7 +115,7 @@ impl Workspace {
             .map_err(|_| anyhow::anyhow!("An account operation is already in progress"))
     }
 
-    fn refresh_account(&self, session: &auth::AccountSession) -> Result<auth::AccountStatus> {
+    fn refresh_account(&self, session: &mut auth::AccountSession) -> Result<auth::AccountStatus> {
         let account = session.status(&self.root)?;
         if !auth::account_preview_enabled() {
             self.launcher_unlocked
@@ -189,9 +198,12 @@ impl Workspace {
 
     fn run_game(&self, catalog: &Catalog, app: &AppHandle) -> Result<i32> {
         let profile = catalog.active.map(|key| catalog.profile(key)).transpose()?;
-        let wait_for_ready =
-            profile.is_none_or(|profile| profile.runtime != catalog::Runtime::Smapi);
-        self.run_logged(app, wait_for_ready, |log, ready| {
+        let runtime = match profile.map(|profile| profile.runtime).unwrap_or_default() {
+            catalog::Runtime::Juniboot => "juniboot",
+            catalog::Runtime::Compatible => "compatible",
+            catalog::Runtime::Smapi => "smapi",
+        };
+        self.run_logged(app, runtime, |log, ready| {
             game::start(&self.root, catalog, profile, log, ready)
         })
     }
@@ -199,7 +211,7 @@ impl Workspace {
     fn run_logged(
         &self,
         app: &AppHandle,
-        wait_for_ready: bool,
+        runtime: &'static str,
         spawn: impl FnOnce(&mut fs::File, Option<&Path>) -> Result<std::process::Child>,
     ) -> Result<i32> {
         let log_path = self.log_path();
@@ -210,7 +222,7 @@ impl Workspace {
             .write(true)
             .open(log_path)?;
         let result = (|| -> Result<i32> {
-            let ready_dir = wait_for_ready
+            let ready_dir = (runtime != "smapi")
                 .then(|| tempfile::tempdir_in(&self.root))
                 .transpose()?;
             let ready = ready_dir
@@ -222,9 +234,12 @@ impl Workspace {
                     let running = {
                         let mut status = self.status()?;
                         status.phase = "running";
+                        status.running_since = Some(Instant::now());
+                        status.runtime = Some(runtime);
                         status.clone()
                     };
-                    self.mock.record("game_started", json!({}));
+                    self.mock
+                        .record("game_started", json!({"runtime": runtime}));
                     running.notify(app);
                     break child.wait().context("Waiting for the game to exit")?;
                 }
@@ -696,8 +711,8 @@ async fn export_profile(state: AppState<'_>, key: Uuid, path: PathBuf) -> UiResu
 async fn account_status(state: AppState<'_>) -> UiResult<auth::AccountStatus> {
     let state = Arc::clone(&state);
     worker(move || {
-        let session = state.account_session()?;
-        state.refresh_account(&session)
+        let mut session = state.account_session()?;
+        state.refresh_account(&mut session)
     })
     .await
 }
@@ -734,14 +749,14 @@ async fn account_sign_in(
         } else {
             ensure!(
                 provider.opens_launcher(),
-                "Sign in with Discord, Twitch, or Google"
+                "Choose an available social sign-in provider"
             );
         }
         state.account_cancelled.store(false, Ordering::Relaxed);
         session.sign_in(&state.root, provider, link, remember, || {
             state.account_cancelled.load(Ordering::Relaxed)
         })?;
-        state.refresh_account(&session)
+        state.refresh_account(&mut session)
     })
     .await
 }
@@ -756,10 +771,17 @@ async fn account_logout(state: AppState<'_>) -> UiResult<()> {
     let state = Arc::clone(&state);
     worker(move || {
         let mut session = state.account_session()?;
-        if !auth::account_preview_enabled() {
-            session.logout(&state.root)?;
-        }
+        let token = if auth::account_preview_enabled() {
+            None
+        } else {
+            session.logout(&state.root)?
+        };
         state.launcher_unlocked.store(false, Ordering::Release);
+        if let Some(token) = token {
+            std::thread::spawn(move || {
+                let _ = auth::revoke_session(&token);
+            });
+        }
         Ok(())
     })
     .await
@@ -771,12 +793,26 @@ async fn account_check(state: AppState<'_>) -> UiResult<auth::License> {
     worker(move || state.account_session()?.check_license(&state.root)).await
 }
 
+#[tauri::command]
+async fn account_rename(state: AppState<'_>, name: String) -> UiResult<auth::Account> {
+    let state = Arc::clone(&state);
+    worker(move || state.account_session()?.rename(&state.root, &name)).await
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct FarmProfileView {
     summary: Option<farm_profile::Summary>,
     web_available: bool,
     scene_revision: Option<String>,
+    perfection: Option<farm_perfection::Report>,
+    sync: Option<FarmSyncView>,
+}
+
+#[derive(Serialize)]
+struct FarmSyncView {
+    farm: String,
+    enabled: bool,
 }
 
 #[tauri::command]
@@ -784,14 +820,54 @@ async fn farm_profile(state: AppState<'_>) -> UiResult<FarmProfileView> {
     let state = Arc::clone(&state);
     worker(move || {
         let summary = state.farm_summary()?;
+        let sync = if let Some(summary) = &summary
+            && let Ok(session) = state.account_session()
+            && let Some(account) = session.farm_sync_account(&state.root)?
+        {
+            let farm = farm_archive::farm_id(summary);
+            let enabled = farm_archive::Archive::new(&state.root).enabled(&account.scope, &farm)?;
+            Some(FarmSyncView { farm, enabled })
+        } else {
+            None
+        };
         Ok(FarmProfileView {
             scene_revision: summary
                 .as_ref()
                 .filter(|summary| farm_scene::available(&state.root, summary))
                 .map(|summary| summary.scene_key.clone()),
+            perfection: summary
+                .as_ref()
+                .and_then(|summary| summary.perfection.as_deref().cloned()),
             summary,
             web_available: farm_profile::web_url().ok().flatten().is_some(),
+            sync,
         })
+    })
+    .await
+}
+
+#[tauri::command]
+async fn set_farm_sync(state: AppState<'_>, farm: String, enabled: bool) -> UiResult<()> {
+    let state = Arc::clone(&state);
+    worker(move || {
+        let session = state.account_session()?;
+        let account = session
+            .farm_sync_account(&state.root)?
+            .context("Sign in to sync this farm")?;
+        if enabled {
+            let summary = state
+                .farm_summary()?
+                .context("No local farm is available to sync")?;
+            ensure!(
+                farm_archive::farm_id(&summary) == farm,
+                "The selected farm changed. Refresh your profile and try again."
+            );
+        }
+        let _snapshot = state
+            .farm_archive_current
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Could not open the farm archive"))?;
+        farm_archive::Archive::new(&state.root).set_enabled(&account.scope, &farm, enabled)
     })
     .await
 }
@@ -807,6 +883,7 @@ async fn open_farm_profile(state: AppState<'_>) -> UiResult<()> {
         let payload = farm_scene::Transfer {
             summary: &summary,
             scene: farm_scene::read(&state.root, &summary)?,
+            perfection: summary.perfection.as_deref().cloned(),
         };
         let has_scene = payload.scene.is_some();
         let ticket = farm_scene::handoff(&url, payload)?;
@@ -845,6 +922,7 @@ async fn export_farm_profile(app: AppHandle, state: AppState<'_>) -> UiResult<bo
             &farm_scene::Export {
                 summary: &summary,
                 scene,
+                perfection: summary.perfection.as_deref().cloned(),
             },
         )?;
         temporary.persist(path)?;
@@ -854,16 +932,23 @@ async fn export_farm_profile(app: AppHandle, state: AppState<'_>) -> UiResult<bo
 }
 
 fn monitor_farm_profile(app: AppHandle, workspace: &Arc<Workspace>) {
+    let archive = farm_archive::Archive::new(&workspace.root);
     let workspace = Arc::downgrade(workspace);
     std::thread::spawn(move || {
         let mut last = None;
+        let mut archived = None;
+        let mut retry_at = Instant::now();
         loop {
-            std::thread::sleep(std::time::Duration::from_secs(1));
+            std::thread::sleep(Duration::from_secs(1));
             let Some(state) = workspace.upgrade() else {
                 break;
             };
             if !state.launcher_unlocked.load(Ordering::Acquire) {
                 last = None;
+                archived = None;
+                if let Ok(mut snapshot) = state.farm_archive_current.lock() {
+                    *snapshot = None;
+                }
                 continue;
             }
             if let Ok(profile) = state.farm_summary() {
@@ -872,9 +957,89 @@ fn monitor_farm_profile(app: AppHandle, workspace: &Arc<Workspace>) {
                     .is_some_and(|summary| farm_scene::available(&state.root, summary));
                 let current = (profile, ready);
                 if last.as_ref() != Some(&current) {
-                    last = Some(current);
+                    last = Some(current.clone());
                     let _ = app.emit("farm-profile-changed", ());
                 }
+                let Some(summary) = &current.0 else {
+                    archived = None;
+                    if let Ok(mut snapshot) = state.farm_archive_current.lock() {
+                        *snapshot = None;
+                    }
+                    continue;
+                };
+                if archived.as_ref() == Some(&current) {
+                    continue;
+                }
+                let Ok(mut snapshot) = state.farm_archive_current.lock() else {
+                    break;
+                };
+                *snapshot = None;
+                if Instant::now() < retry_at {
+                    continue;
+                }
+                match archive.capture(summary) {
+                    Ok(captured) => {
+                        archived = Some(current);
+                        *snapshot = Some(captured);
+                    }
+                    Err(error) => {
+                        eprintln!("Could not store the farm profile: {error}");
+                        retry_at = Instant::now() + Duration::from_secs(10);
+                    }
+                }
+            }
+        }
+    });
+}
+
+fn sync_farm_profile(workspace: &Arc<Workspace>) {
+    if !auth::farm_sync_enabled() {
+        return;
+    }
+    let archive = farm_archive::Archive::new(&workspace.root);
+    let workspace = Arc::downgrade(workspace);
+    std::thread::spawn(move || {
+        let mut retry_at = Instant::now();
+        loop {
+            std::thread::sleep(Duration::from_secs(5));
+            let Some(state) = workspace.upgrade() else {
+                break;
+            };
+            if Instant::now() < retry_at || !state.launcher_unlocked.load(Ordering::Acquire) {
+                continue;
+            }
+            let Ok(Some(account)) = state
+                .account_session()
+                .and_then(|session| session.farm_sync_account(&state.root))
+            else {
+                continue;
+            };
+            let result = (|| -> Result<()> {
+                let pending = {
+                    let snapshot = state
+                        .farm_archive_current
+                        .lock()
+                        .map_err(|_| anyhow::anyhow!("Could not open the farm archive"))?;
+                    match snapshot.as_ref() {
+                        Some(snapshot) => archive
+                            .pending(&account.scope, snapshot)?
+                            .map(|pending| (snapshot.clone(), pending)),
+                        None => None,
+                    }
+                };
+                if let Some((captured, pending)) = pending {
+                    account.upload(pending.document)?;
+                    let _snapshot = state
+                        .farm_archive_current
+                        .lock()
+                        .map_err(|_| anyhow::anyhow!("Could not open the farm archive"))?;
+                    archive.acknowledge(&account.scope, &captured, pending.revision)?;
+                }
+                Ok(())
+            })();
+            if let Err(error) = result {
+                eprintln!("Could not sync the farm profile: {error}");
+                retry_at = Instant::now() + Duration::from_secs(30);
             }
         }
     });
@@ -902,12 +1067,12 @@ fn render_farm_scene(app: AppHandle, state: AppState<'_>) -> UiResult<()> {
             .tempdir()?;
         let saves = temporary.path().join("Saves");
         let slot = farm_scene::copy_save(&summary, &saves)?;
-        let result = state.run_logged(app, true, |log, ready| {
+        let result = state.run_logged(app, "farm_preview", |log, ready| {
             game::start_farm_scene(&state.root, &catalog, &summary, &saves, &slot, log, ready)
         })?;
         ensure!(
             result != 0 || farm_scene::available(&state.root, &summary),
-            "The game did not capture the farm scene. Open the launch log for details."
+            "The game did not finish rendering the farm scene. Open the launch log for details."
         );
         Ok(result)
     }))
@@ -944,31 +1109,46 @@ fn begin_launch(
     starting.notify(&app);
     std::thread::spawn(move || {
         let result = launch(&state, &app);
-        let game_closed = state.status().is_ok_and(|status| status.phase == "running");
+        let (game_closed, duration, runtime) = state
+            .status()
+            .map(|status| {
+                (
+                    status.phase == "running",
+                    status
+                        .running_since
+                        .map(|since| since.elapsed().as_millis() as u64),
+                    status.runtime,
+                )
+            })
+            .unwrap_or_default();
         let finished = match result {
             Ok(0) => LaunchStatus {
                 phase: "finished",
                 message: "Game closed".to_owned(),
                 code: Some(0),
                 game_closed,
+                ..LaunchStatus::default()
             },
             Ok(code) => LaunchStatus {
                 phase: "error",
                 message: format!("The game exited with code {code}. Open the log for details."),
                 code: Some(code),
                 game_closed,
+                ..LaunchStatus::default()
             },
             Err(error) => LaunchStatus {
                 phase: "error",
                 message: format!("{error:#}"),
                 code: None,
                 game_closed,
+                ..LaunchStatus::default()
             },
         };
         if game_closed {
-            state
-                .mock
-                .record("game_exited", json!({"exitCode": finished.code}));
+            state.mock.record(
+                "game_exited",
+                json!({"exitCode": finished.code, "runtime": runtime, "durationMs": duration}),
+            );
         }
         if finished.phase == "error" {
             let event = if game_closed {
@@ -1116,7 +1296,9 @@ pub fn run() -> Result<()> {
         account_cancel,
         account_logout,
         account_check,
+        account_rename,
         farm_profile,
+        set_farm_sync,
         open_farm_profile,
         export_farm_profile,
         read_farm_scene,
@@ -1168,6 +1350,7 @@ pub fn run() -> Result<()> {
             let workspace = Arc::new(Workspace::new(root)?);
             workspace.mock.record("launcher_started", json!({}));
             monitor_farm_profile(app.handle().clone(), &workspace);
+            sync_farm_profile(&workspace);
             app.manage(workspace);
             Ok(())
         })

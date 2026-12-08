@@ -182,7 +182,7 @@ pub(super) async fn studio_build(
             if let Some(install) = install {
                 let package = package.clone();
                 begin_launch(app, Arc::clone(&state), move |state, app| {
-                    state.run_logged(app, true, |log, ready| {
+                    state.run_logged(app, "studio_test", |log, ready| {
                         writeln!(log, "[Juniboot] Mod Studio test: {id}")?;
                         start(
                             &path.join(".juniboot/test"),

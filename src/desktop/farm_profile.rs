@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use anyhow::{Context, Result, ensure};
@@ -12,8 +13,10 @@ use sha2::{Digest, Sha256};
 
 use crate::assets::{
     self,
-    farmer_portrait::{self, Appearance},
+    farmer_portrait::{self, Appearance, ItemIcons},
 };
+
+use super::farm_perfection;
 
 const METADATA_LIMIT: u64 = 2 * 1024 * 1024;
 const SEASONS: [&str; 4] = ["Spring", "Summer", "Fall", "Winter"];
@@ -72,6 +75,8 @@ pub(super) struct Summary {
     farm: Farm,
     #[serde(skip)]
     pub(super) scene_key: String,
+    #[serde(skip)]
+    pub(super) perfection: Option<Arc<farm_perfection::Report>>,
     #[serde(skip)]
     pub(super) save_folder: PathBuf,
 }
@@ -271,7 +276,15 @@ fn calendar(save: &SaveInfo) -> (u32, Option<usize>, u32) {
 struct CachedSave {
     stamp: Option<SaveStamp>,
     data: Option<SaveInfo>,
+    perfection: Option<Arc<farm_perfection::Report>>,
     failed_stamp: Option<SaveStamp>,
+}
+
+struct CachedDetails {
+    folder: PathBuf,
+    stamp: FileStamp,
+    household: Option<details::Household>,
+    perfection: Option<Arc<farm_perfection::Report>>,
 }
 
 #[derive(Default)]
@@ -279,7 +292,8 @@ pub(super) struct SaveIndex {
     saves: BTreeMap<PathBuf, CachedSave>,
     game: Option<PathBuf>,
     portrait: Option<(Appearance, Option<String>)>,
-    household: Option<(PathBuf, FileStamp, Option<details::Household>)>,
+    details: Option<CachedDetails>,
+    icons: Option<ItemIcons>,
     summary: Option<Summary>,
 }
 
@@ -297,7 +311,10 @@ impl SaveIndex {
         if changed {
             self.game = game.map(Path::to_owned);
             self.portrait = None;
-            self.household = None;
+            self.details = None;
+            self.icons = game
+                .and_then(assets::content_directory)
+                .map(|content| ItemIcons::open(&content));
         }
         let count = self.saves.len();
         self.saves.retain(|folder, _| folders.contains(folder));
@@ -308,6 +325,7 @@ impl SaveIndex {
             let record = self.saves.entry(folder.clone()).or_insert(CachedSave {
                 stamp: None,
                 data: None,
+                perfection: None,
                 failed_stamp: None,
             });
             if record.stamp == stamp {
@@ -316,6 +334,10 @@ impl SaveIndex {
             }
 
             let data = stamp.and_then(|_| read_save(&folder));
+            let perfection = data.as_ref().and_then(|_| {
+                let slot = folder.file_name()?;
+                farm_perfection::read(&folder.join(slot)).ok().map(Arc::new)
+            });
             if stamp.is_some() && save_stamp(&folder) != stamp {
                 continue;
             }
@@ -328,6 +350,7 @@ impl SaveIndex {
             changed |= data.is_some() || record.data.is_some();
             record.stamp = stamp;
             record.data = data;
+            record.perfection = perfection;
             record.failed_stamp = None;
         }
         if changed {
@@ -340,18 +363,26 @@ impl SaveIndex {
         let best = self
             .saves
             .iter()
-            .filter_map(|(folder, save)| Some((folder, save.data.as_ref()?, save.stamp?.primary)))
-            .max_by_key(|(_, save, _)| {
+            .filter_map(|(folder, save)| {
+                Some((
+                    folder,
+                    save.data.as_ref()?,
+                    save.stamp?.primary,
+                    save.perfection.as_ref(),
+                ))
+            })
+            .max_by_key(|(_, save, _, perfection)| {
                 (
+                    perfection.map(|report| report.rank()),
                     save.total_money_earned,
                     calendar(save),
                     save.milliseconds_played,
                 )
             });
-        let Some((folder, best, primary_stamp)) = best else {
+        let Some((folder, best, primary_stamp, perfection)) = best else {
             self.summary = None;
             self.portrait = None;
-            self.household = None;
+            self.details = None;
             return;
         };
         let appearance = Appearance {
@@ -387,22 +418,36 @@ impl SaveIndex {
             Some(u64::from(year - 1) * 112 + season? as u64 * 28 + u64::from(day - 1))
         });
         if self
-            .household
+            .details
             .as_ref()
-            .is_none_or(|(path, stamp, _)| path != folder || *stamp != primary_stamp)
+            .is_none_or(|cached| cached.folder != *folder || cached.stamp != primary_stamp)
             && let Some(slot) = folder.file_name()
         {
             let primary = folder.join(slot);
             let content = self.game.as_deref().and_then(assets::content_directory);
-            let details = details::read(&primary, content.as_deref());
+            let household = details::read(&primary, content.as_deref());
+            let perfection = perfection.map(|report| match &self.icons {
+                Some(icons) => Arc::new(report.with_icons(icons, content.as_deref())),
+                None => Arc::clone(report),
+            });
             if file_stamp(&primary) == Some(primary_stamp) {
-                self.household = Some((folder.clone(), primary_stamp, details));
+                self.details = Some(CachedDetails {
+                    folder: folder.clone(),
+                    stamp: primary_stamp,
+                    household,
+                    perfection,
+                });
             }
         }
+        let details = self
+            .details
+            .as_ref()
+            .filter(|cached| cached.folder == *folder && cached.stamp == primary_stamp);
 
         self.summary = Some(Summary {
             version: 1,
             scene_key: best.scene_key.clone(),
+            perfection: details.and_then(|cached| cached.perfection.clone()),
             save_folder: folder.clone(),
             avatar: Avatar {
                 name: best.name.clone(),
@@ -424,11 +469,7 @@ impl SaveIndex {
                     .as_ref()
                     .map(|progress| progress.ids.len()),
                 separate_wallets: best.use_separate_wallets,
-                household: self
-                    .household
-                    .as_ref()
-                    .filter(|(path, stamp, _)| path == folder && *stamp == primary_stamp)
-                    .and_then(|(_, _, data)| data.clone()),
+                household: details.and_then(|cached| cached.household.clone()),
             },
         });
     }
@@ -437,6 +478,40 @@ impl SaveIndex {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reranks_shared_and_isolated_saves_when_perfection_changes() {
+        let directory = tempfile::tempdir().unwrap();
+        let roots = ["shared", "isolated"].map(|name| directory.path().join(name));
+        let slots = [roots[0].join("First"), roots[1].join("Second")];
+        for (slot, (name, earnings)) in slots.iter().zip([("First", 9000), ("Second", 50)]) {
+            fs::create_dir_all(slot).unwrap();
+            fs::write(slot.join("SaveGameInfo"), format!(
+                "<Farmer><name>{name}</name><farmName>{name} Farm</farmName><totalMoneyEarned>{earnings}</totalMoneyEarned></Farmer>"
+            )).unwrap();
+            fs::write(
+                slot.join(name),
+                format!("<SaveGame><player><name>{name}</name></player></SaveGame>"),
+            )
+            .unwrap();
+        }
+        let mut index = SaveIndex::default();
+        assert_eq!(index.refresh(&roots, None).unwrap().avatar.name, "First");
+
+        fs::write(slots[1].join("Second"), "<SaveGame><player><name>Second</name><farmingLevel>10</farmingLevel></player></SaveGame>").unwrap();
+        let best = index.refresh(&roots, None).unwrap();
+        assert_eq!(best.avatar.name, "Second");
+        assert_eq!(
+            serde_json::to_value(best.perfection.as_deref().unwrap()).unwrap()["score"],
+            100
+        );
+
+        fs::write(slots[0].join("First"), "<SaveGame><player><name>First</name></player><perfectionWaivers>1</perfectionWaivers></SaveGame>").unwrap();
+        assert_eq!(index.refresh(&roots, None).unwrap().avatar.name, "Second");
+
+        fs::write(slots[0].join("First"), "<SaveGame><player><name>First</name></player><perfectionWaivers>2</perfectionWaivers></SaveGame>").unwrap();
+        assert_eq!(index.refresh(&roots, None).unwrap().avatar.name, "First");
+    }
 
     #[test]
     fn updates_the_portrait_owner_when_another_save_becomes_the_highest_earner() {
@@ -521,6 +596,7 @@ mod tests {
         let exported = serde_json::to_value(Export {
             summary: &summary,
             scene: None,
+            perfection: None,
         })
         .unwrap();
         let household = &exported["farm"]["household"];
@@ -555,6 +631,7 @@ mod tests {
             Transfer {
                 summary: &summary,
                 scene: None,
+                perfection: None,
             },
         )
         .unwrap();
@@ -589,7 +666,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires an installed copy of Stardew Valley and local saves"]
-    fn renders_a_stock_portrait_from_the_highest_earning_local_save() {
+    fn renders_stock_portraits_for_the_best_local_save() {
         let install = super::super::game::detect().unwrap();
         let summary = SaveIndex::default()
             .refresh(&shared_roots(), Some(&install.path))
@@ -613,6 +690,23 @@ mod tests {
                 .unwrap()
                 .starts_with("iVBORw0KGgo")
         );
+        let report = serde_json::to_value(summary.perfection.as_deref().unwrap()).unwrap();
+        let is_icon = |value: &serde_json::Value| {
+            value
+                .as_str()
+                .is_some_and(|icon| icon.starts_with("iVBORw0KGgo") && icon.len() <= 6000)
+        };
+        let categories = report["categories"].as_array().unwrap();
+        assert_eq!(categories.len(), 16);
+        assert!(categories.iter().all(|category| is_icon(&category["icon"])));
+        for name in ["Abigail", "Carrot", "Moss Soup", "Gold Clock", "Slimes"] {
+            let entry = categories
+                .iter()
+                .flat_map(|category| category["entries"].as_array().unwrap())
+                .find(|entry| entry["name"] == name)
+                .unwrap();
+            assert!(is_icon(&entry["icon"]), "Missing sprite for {name}");
+        }
     }
 }
 mod details;

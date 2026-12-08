@@ -14,19 +14,19 @@ function canOpenLauncher() {
 function launcherSignInOptions() {
   const { status, reading, signing, error } = launcherAccount;
   const preview = status?.preview;
-  const available = preview ? launcherProviders : status?.providers || [];
-  const choices = launcherProviders.map((provider) => `<button type="button" class="button sign-in-provider"
-    data-action="account-sign-in" data-provider="${provider}" ${preview ? 'aria-describedby="launcher-sign-in-description"' : ""}
-    ${reading || signing || !available.includes(provider) ? "disabled" : ""}>
-    <img src="assets/${provider}.png" width="20" height="20" alt="">
-    <span>Continue with ${providerLabels[provider]}</span>
-  </button>`).join("");
+  const available = preview ? ["discord"] : status?.providers ?? [];
+  const choices = launcherProviders.map((provider) => {
+    const enabled = available.includes(provider);
+    const disabled = !enabled || reading || signing;
+    return `<button type="button" class="button sign-in-provider"
+      data-action="account-sign-in" data-provider="${provider}" ${disabled ? "disabled" : ""}>
+      <img src="assets/${provider}.png" width="20" height="20" alt="">
+      <span>${enabled ? `Continue with ${providerLabels[provider]}` : providerLabels[provider]}</span>
+    </button>`;
+  }).join("");
   const message = signing ? (preview ? "Opening Juniboot…" : "Complete sign-in in your browser.")
     : reading ? "Connecting to the account server…"
-      : status && !available.length ? "No sign-in providers are configured."
-        : status && !launcherProviders.some((provider) => available.includes(provider))
-          ? "The account server has no sign-in providers enabled."
-          : status?.account?.provider === "steam" ? "Choose a sign-in provider to open Juniboot." : "";
+      : status && !available.length ? "No sign-in providers are available." : "";
   return `<div class="sign-in-providers">${choices}</div>
     ${message ? `<p class="sign-in-message" role="status">${message}</p>` : ""}
     ${error ? `<p class="account-error" role="alert">${esc(error)}</p>` : ""}
@@ -97,6 +97,12 @@ function accountContents() {
     </div>
     ${button("Sign out", "", "account-logout", reading || checking || signing ? "disabled" : "", "quiet")}
   </div>
+  <form id="account-nickname-form" class="account-nickname">
+    <label for="account-nickname">Nickname
+      <input id="account-nickname" name="nickname" class="field" minlength="1" maxlength="48" value="${esc(account.name)}" required>
+    </label>
+    <button type="submit" class="button">Save nickname</button>
+  </form>
   <div class="account-steam">
     <div class="account-steam-info">
       <h3>Steam <span class="account-steam-status${account.steamLinked ? " linked" : ""}">${account.steamLinked ? "Linked" : "Optional"}</span></h3>
@@ -123,8 +129,10 @@ function syncLauncherAccount() {
       const preview = launcherAccount.status?.preview === true;
       document.querySelector("#launcher-sign-in-heading").textContent = preview ? "Welcome to Juniboot" : "Sign in to Juniboot";
       document.querySelector("#launcher-sign-in-description").textContent = preview
-        ? "Preview mode. Choose any button to continue as a guest."
-        : "Choose a provider to sign in through your browser.";
+        ? "Preview mode. Continue with Discord to open a guest session."
+        : launcherAccount.status?.providers?.length > 1
+          ? "Choose a provider to sign in through your browser."
+          : "Continue with Discord to sign in through your browser.";
       const remember = document.querySelector("#remember-account");
       remember.disabled = launcherAccount.signing;
       remember.closest("label").hidden = preview;
@@ -164,7 +172,8 @@ async function loadLauncherAccount() {
 async function signInLauncher({ provider, link }) {
   if (launcherAccount.reading || launcherAccount.signing) return;
   const linkSteam = link === "true";
-  if (linkSteam ? provider !== "steam" || !hasLauncherAccount() : !launcherProviders.includes(provider)) return;
+  const available = launcherAccount.status?.preview ? ["discord"] : launcherAccount.status?.providers ?? [];
+  if (linkSteam ? provider !== "steam" || !hasLauncherAccount() : !available.includes(provider)) return;
   const preview = launcherAccount.status?.preview === true && !linkSteam;
   const remember = !linkSteam && Boolean(document.querySelector("#remember-account")?.checked);
   launcherAccount.signing = true;
@@ -183,6 +192,15 @@ async function signInLauncher({ provider, link }) {
     launcherAccount.signing = false;
     syncLauncherAccount();
   }
+}
+
+async function saveAccountNickname(form) {
+  const account = await api("account_rename", { name: form.elements.nickname.value.trim() });
+  launcherAccount.status.account = account;
+  launcherAccount.error = "";
+  launcherAccount.message = "Nickname saved.";
+  syncLauncherAccount();
+  document.querySelector("#account-nickname")?.focus({ preventScroll: true });
 }
 
 async function checkLauncherLicense() {

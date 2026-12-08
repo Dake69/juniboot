@@ -490,8 +490,9 @@ const views = {
 function syncStatus() {
   const status = document.querySelector("#system-status");
   if (!status) return;
-  const renderFarm = document.querySelector('[data-action="farm-render"]');
-  if (renderFarm) renderFarm.disabled = isRunning();
+  for (const renderFarm of document.querySelectorAll('[data-action="farm-render"]')) {
+    renderFarm.disabled = isRunning();
+  }
   let label = state.data.install ? "Game found" : "Game not found";
   let graphic = state.data.install ? "check" : "search";
   const phase = state.status.phase;
@@ -1047,6 +1048,10 @@ root.addEventListener("click", (event) => {
     go(trigger.dataset.page, trigger.dataset.section);
     return;
   }
+  if (Object.hasOwn(perfectionActions, action)) {
+    perfectionActions[action](trigger, event.detail > 0);
+    return;
+  }
   if (action === "farm-turn") {
     turnFarmAvatar(trigger, event.detail > 0);
     return;
@@ -1066,6 +1071,7 @@ document.addEventListener("selectionchange", () => {
 
 root.addEventListener("input", (event) => {
   studio.onInput(event.target);
+  if (event.target.id === "perfection-search") searchPerfection(event.target.value);
   if (event.target.id === "mod-search") {
     state.search = event.target.value;
     document.querySelector("#mods-list").innerHTML = modRows();
@@ -1160,6 +1166,9 @@ root.addEventListener("change", (event) => {
 root.addEventListener("submit", (event) => {
   event.preventDefault();
   if (event.target.closest("dialog.closing")) return;
+  if (event.target.id === "account-nickname-form") {
+    void perform(() => saveAccountNickname(event.target), event.submitter, "Saving…");
+  }
   if (event.target.id === "support-form") {
     const form = event.target;
     void perform(async () => {
